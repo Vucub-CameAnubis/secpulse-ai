@@ -22,6 +22,7 @@ interface PeyWebhookPayload {
   eventId?: string;
   event_id?: string;
   id?: string;
+  type?: string;
   eventType?: string;
   event_type?: string;
   peyChargeId?: string;
@@ -30,6 +31,17 @@ interface PeyWebhookPayload {
   reference?: string;
   auditId?: string;
   status?: string;
+  data?: {
+    id?: string;
+    pey_charge_id?: string;
+    charge_id?: string;
+    chargeId?: string;
+    reference?: string;
+    status?: string;
+    auditId?: string;
+    metadata?: { auditId?: string };
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 }
 
@@ -56,10 +68,28 @@ export class WebhooksController {
       throw new UnauthorizedException('Firma de webhook inválida.');
     }
 
+    const nestedData =
+      payload.data && typeof payload.data === 'object' ? payload.data : undefined;
+
     const peyChargeId =
-      payload.peyChargeId || payload.pey_charge_id || payload.chargeId || payload.reference;
-    const auditId = typeof payload.auditId === 'string' ? payload.auditId : undefined;
-    const eventType = payload.eventType || payload.event_type || 'payment.completed';
+      payload.peyChargeId ||
+      payload.pey_charge_id ||
+      payload.chargeId ||
+      payload.reference ||
+      nestedData?.pey_charge_id ||
+      nestedData?.charge_id ||
+      nestedData?.chargeId ||
+      nestedData?.id ||
+      nestedData?.reference;
+
+    const auditId =
+      (typeof payload.auditId === 'string' && payload.auditId) ||
+      (typeof nestedData?.auditId === 'string' && nestedData.auditId) ||
+      (typeof nestedData?.metadata?.auditId === 'string' && nestedData.metadata.auditId) ||
+      undefined;
+
+    const eventType =
+      payload.type || payload.eventType || payload.event_type || 'payment.completed';
     const eventId =
       payload.eventId ||
       payload.event_id ||
@@ -119,13 +149,14 @@ export class WebhooksController {
       };
     }
 
-    const normalizedStatus = String(payload.status ?? 'PAID').toUpperCase();
+    const normalizedStatus = String(payload.status ?? nestedData?.status ?? 'PAID').toUpperCase();
     const isPaidEvent =
       normalizedStatus === 'PAID' ||
       normalizedStatus === 'COMPLETED' ||
       normalizedStatus === 'APPROVED' ||
       eventType.toLowerCase().includes('completed') ||
-      eventType.toLowerCase().includes('paid');
+      eventType.toLowerCase().includes('paid') ||
+      eventType.toLowerCase().includes('payment_received');
 
     if (isPaidEvent) {
       await this.auditsService.markPaidAndScheduleAnalysis(audit);
