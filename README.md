@@ -19,7 +19,7 @@ secpulse-ai/
 ### Flujo de 3 estados
 
 1. **Captura (`AuditForm`)**: El usuario selecciona modalidad **Código** o **URL**, ingresa el objetivo y acepta el aviso legal de autorización.
-2. **Cobro CoDi (`PaymentQrCard`)**: El backend crea la auditoría en PostgreSQL (`PENDING_PAYMENT`) y solicita un código QR CoDi mediante `PeyService`. El frontend renderiza el QR y consulta `GET /api/audits/:id` cada 2 segundos.
+2. **Cobro CoDi (`PaymentQrCard`)**: El backend crea la auditoría en PostgreSQL (`PENDING`) y solicita un código QR CoDi mediante `PeyService`. El frontend renderiza el QR y consulta `GET /api/audits/:id` cada 2 segundos.
 3. **Procesamiento y Reporte (`SecurityReport`)**: Al recibirse el webhook idempotente `POST /api/webhooks/pey`, el backend ejecuta inspección pasiva de cabeceras HTTP (si es URL) + análisis de seguridad con IA, guarda el reporte en Markdown y el parche sugerido, y cambia el estado a `COMPLETED`.
 
 ---

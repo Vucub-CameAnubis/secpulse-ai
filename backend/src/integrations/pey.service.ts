@@ -23,19 +23,17 @@ export class PeyService {
   async createCodiQr(params: CreateCodiQrParams): Promise<CodiQrResult> {
     const apiUrl = this.configService.get<string>('PEY_API_URL', 'https://api.pey.mx/codi/qr');
     const apiKey = this.configService.get<string>('PEY_API_KEY', '').trim();
-    const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'true') === 'true';
+    const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'false') === 'true';
 
-    const chargeId = `chg_${params.auditId.slice(0, 8)}_${randomBytes(4).toString('hex')}`;
+    const fallbackChargeId = `chg_${params.auditId.slice(0, 8)}_${randomBytes(4).toString('hex')}`;
 
-    if (mockMode || !apiKey) {
-      this.logger.warn(
-        `Generando QR CoDi en modo sandbox/local (PEY_MOCK_MODE=${mockMode}, apiKeyPresent=${Boolean(apiKey)})`,
-      );
+    if (mockMode) {
+      this.logger.warn('Generando QR CoDi en modo sandbox local (PEY_MOCK_MODE=true).');
       const mockPayload = JSON.stringify({
         TYP: '19',
-        v: { DEV: 'SECPULSE-SANDBOX', CHG: chargeId },
+        v: { DEV: 'SECPULSE-SANDBOX', CHG: fallbackChargeId },
         ic: {
-          IDC: chargeId,
+          IDC: fallbackChargeId,
           SER: 1,
           ENC: params.concept.slice(0, 40),
           AMT: Number(params.amountMxn.toFixed(2)),
@@ -45,10 +43,17 @@ export class PeyService {
       });
 
       return {
-        chargeId,
+        chargeId: fallbackChargeId,
         qrPayload: mockPayload,
         isMock: true,
       };
+    }
+
+    if (!apiKey) {
+      this.logger.error('PEY_API_KEY no está configurada y PEY_MOCK_MODE está desactivado.');
+      throw new ServiceUnavailableException(
+        'Falta configurar PEY_API_KEY en el servidor para generar cobros CoDi en Pey.',
+      );
     }
 
     try {
@@ -62,7 +67,7 @@ export class PeyService {
         body: JSON.stringify({
           amount: Number(params.amountMxn.toFixed(2)),
           currency: 'MXN',
-          reference: chargeId,
+          reference: fallbackChargeId,
           concept: params.concept.slice(0, 40),
           metadata: {
             auditId: params.auditId,
@@ -79,15 +84,17 @@ export class PeyService {
 
       const data = (await response.json()) as Record<string, unknown>;
       const resolvedChargeId =
-        (typeof data.chargeId === 'string' && data.chargeId) ||
         (typeof data.pey_charge_id === 'string' && data.pey_charge_id) ||
+        (typeof data.charge_id === 'string' && data.charge_id) ||
+        (typeof data.chargeId === 'string' && data.chargeId) ||
         (typeof data.id === 'string' && data.id) ||
         (typeof data.reference === 'string' && data.reference) ||
-        chargeId;
+        fallbackChargeId;
 
       const resolvedQrPayload =
-        (typeof data.qrPayload === 'string' && data.qrPayload) ||
         (typeof data.qr_payload === 'string' && data.qr_payload) ||
+        (typeof data.qrPayload === 'string' && data.qrPayload) ||
+        (typeof data.qr_code === 'string' && data.qr_code) ||
         (typeof data.qrData === 'string' && data.qrData) ||
         (typeof data.qr === 'string' && data.qr) ||
         JSON.stringify(data);
@@ -101,14 +108,14 @@ export class PeyService {
       if (error instanceof ServiceUnavailableException) {
         throw error;
       }
-      this.logger.error(`Fallo de conexión con Pey API: ${(error as Error).message}`);
+      this.logger.error(`Fallo de conexión con Pey API (${apiUrl}): ${(error as Error).message}`);
       throw new ServiceUnavailableException('Servicio de cobros CoDi temporalmente no disponible.');
     }
   }
 
   verifyWebhookSignature(rawPayload: string, signatureHeader?: string): boolean {
     const secret = this.configService.get<string>('PEY_WEBHOOK_SECRET', '').trim();
-    const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'true') === 'true';
+    const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'false') === 'true';
 
     if (mockMode && !signatureHeader) {
       return true;

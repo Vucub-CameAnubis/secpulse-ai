@@ -12,7 +12,7 @@ export class WebhookEvent {
   eventType: string;
 
   @Column({ name: 'raw_payload', type: 'jsonb' })
-  rawPayload: Record<string, unknown>;
+  rawPayload: Record<string, any>;
 
   @CreateDateColumn({ name: 'processed_at', type: 'timestamptz' })
   processedAt: Date;

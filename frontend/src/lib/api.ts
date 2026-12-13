@@ -1,6 +1,6 @@
 export type ScanType = 'CODE' | 'URL';
 
-export type AuditStatus = 'PENDING_PAYMENT' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+export type AuditStatus = 'PENDING' | 'PAID' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
 
 export interface RawHeadersSnapshot {
   requestedUrl: string;

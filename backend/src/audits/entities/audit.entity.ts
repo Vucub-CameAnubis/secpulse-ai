@@ -2,7 +2,8 @@ import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeor
 import { ScanType } from '../dto/create-audit.dto';
 
 export enum AuditStatus {
-  PENDING_PAYMENT = 'PENDING_PAYMENT',
+  PENDING = 'PENDING',
+  PAID = 'PAID',
   PROCESSING = 'PROCESSING',
   COMPLETED = 'COMPLETED',
   FAILED = 'FAILED',
@@ -45,7 +46,7 @@ export class Audit {
   @Column({ name: 'qr_payload', type: 'text', nullable: true })
   qrPayload: string | null;
 
-  @Column({ type: 'varchar', length: 24, default: AuditStatus.PENDING_PAYMENT })
+  @Column({ type: 'varchar', length: 24, default: AuditStatus.PENDING })
   status: AuditStatus;
 
   @Column({ name: 'raw_headers', type: 'jsonb', nullable: true })

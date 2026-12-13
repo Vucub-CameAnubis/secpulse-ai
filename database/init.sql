@@ -14,8 +14,8 @@ CREATE TABLE IF NOT EXISTS audits (
     amount_mxn NUMERIC(10, 2) NOT NULL DEFAULT 15.00,
     pey_charge_id VARCHAR(128) UNIQUE,
     qr_payload TEXT,
-    status VARCHAR(24) NOT NULL DEFAULT 'PENDING_PAYMENT'
-        CHECK (status IN ('PENDING_PAYMENT', 'PROCESSING', 'COMPLETED', 'FAILED')),
+    status VARCHAR(24) NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'PAID', 'PROCESSING', 'COMPLETED', 'FAILED')),
     raw_headers JSONB,
     report_markdown TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

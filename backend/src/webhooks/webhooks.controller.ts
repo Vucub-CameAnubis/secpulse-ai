@@ -66,6 +66,7 @@ export class WebhooksController {
       throw new BadRequestException('El webhook debe incluir eventId o peyChargeId.');
     }
 
+    // 1. Verificar idempotencia en webhook_events ANTES de procesar el pago
     const existingEvent = await this.webhookEventRepository.findOne({
       where: { eventId },
     });
@@ -82,15 +83,14 @@ export class WebhooksController {
 
     const audit = await this.auditsService.findByChargeIdOrAuditId(peyChargeId, auditId);
 
-    const newEvent = this.webhookEventRepository.create({
-      eventId,
-      peyChargeId: audit?.peyChargeId ?? peyChargeId ?? null,
-      eventType,
-      rawPayload: payload as Record<string, unknown>,
-    });
-
+    // 2. Registrar el evento con insert atómico (PK event_id) antes de disparar el procesamiento
     try {
-      await this.webhookEventRepository.save(newEvent);
+      await this.webhookEventRepository.insert({
+        eventId,
+        peyChargeId: audit?.peyChargeId ?? peyChargeId ?? null,
+        eventType,
+        rawPayload: payload as Record<string, any>,
+      });
     } catch (error) {
       if ((error as { code?: string })?.code === '23505') {
         this.logger.log(`Webhook concurrente duplicado detectado por PK event_id: ${eventId}`);

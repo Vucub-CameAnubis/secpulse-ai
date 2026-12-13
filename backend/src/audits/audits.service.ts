@@ -34,22 +34,28 @@ export class AuditsService {
       scanType: dto.scanType,
       targetInput: cleanedTarget,
       legalConsent: dto.legalConsent,
-      status: AuditStatus.PENDING_PAYMENT,
+      status: AuditStatus.PENDING,
       amountMxn: amountMxn.toFixed(2),
     });
 
     const savedAudit = await this.auditRepository.save(draft);
 
-    const qrResult = await this.peyService.createCodiQr({
-      auditId: savedAudit.id,
-      amountMxn,
-      concept: `SecPulse AI ${dto.scanType === ScanType.URL ? 'Web' : 'Code'} Audit`,
-    });
+    try {
+      const qrResult = await this.peyService.createCodiQr({
+        auditId: savedAudit.id,
+        amountMxn,
+        concept: `SecPulse AI ${dto.scanType === ScanType.URL ? 'Web' : 'Code'} Audit`,
+      });
 
-    savedAudit.peyChargeId = qrResult.chargeId;
-    savedAudit.qrPayload = qrResult.qrPayload;
+      savedAudit.peyChargeId = qrResult.chargeId;
+      savedAudit.qrPayload = qrResult.qrPayload;
 
-    return this.auditRepository.save(savedAudit);
+      return await this.auditRepository.save(savedAudit);
+    } catch (error) {
+      savedAudit.status = AuditStatus.FAILED;
+      await this.auditRepository.save(savedAudit);
+      throw error;
+    }
   }
 
   async getAuditById(id: string): Promise<Audit> {
