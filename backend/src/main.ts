@@ -8,6 +8,9 @@ async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const app = await NestFactory.create(AppModule, { rawBody: true });
 
+  // Respetar X-Forwarded-For detrás de Cloudflare Tunnel / proxy Next.js (rate limiting por IP real)
+  app.getHttpAdapter().getInstance().set('trust proxy', 1);
+
   app.setGlobalPrefix('api');
 
   const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000')
