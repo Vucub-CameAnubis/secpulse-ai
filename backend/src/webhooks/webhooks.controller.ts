@@ -21,9 +21,10 @@ interface PeyWebhookPayload {
   id?: string;
   eventType?: string;
   event_type?: string;
+  peyChargeId?: string;
+  pey_charge_id?: string;
+  chargeId?: string;
   reference?: string;
-  pey_reference?: string;
-  folio?: string;
   auditId?: string;
   status?: string;
   [key: string]: unknown;
@@ -51,20 +52,20 @@ export class WebhooksController {
       throw new UnauthorizedException('Firma de webhook inválida.');
     }
 
-    const reference = payload.reference || payload.pey_reference || payload.folio;
+    const peyChargeId =
+      payload.peyChargeId || payload.pey_charge_id || payload.chargeId || payload.reference;
     const auditId = typeof payload.auditId === 'string' ? payload.auditId : undefined;
     const eventType = payload.eventType || payload.event_type || 'payment.completed';
     const eventId =
       payload.eventId ||
       payload.event_id ||
       payload.id ||
-      (reference ? `pey_${reference}_${eventType}` : undefined);
+      (peyChargeId ? `pey_${peyChargeId}_${eventType}` : undefined);
 
     if (!eventId) {
-      throw new BadRequestException('El webhook debe incluir eventId o reference.');
+      throw new BadRequestException('El webhook debe incluir eventId o peyChargeId.');
     }
 
-    // Verificación previa de idempotencia
     const existingEvent = await this.webhookEventRepository.findOne({
       where: { eventId },
     });
@@ -75,27 +76,24 @@ export class WebhooksController {
         received: true,
         idempotent: true,
         eventId,
-        auditId: existingEvent.auditId,
+        peyChargeId: existingEvent.peyChargeId,
       };
     }
 
-    const audit = await this.auditsService.findByReferenceOrId(reference, auditId);
+    const audit = await this.auditsService.findByChargeIdOrAuditId(peyChargeId, auditId);
 
     const newEvent = this.webhookEventRepository.create({
       eventId,
-      provider: 'pey',
+      peyChargeId: audit?.peyChargeId ?? peyChargeId ?? null,
       eventType,
-      auditId: audit?.id ?? null,
-      payload: payload as Record<string, unknown>,
-      processed: false,
+      rawPayload: payload as Record<string, unknown>,
     });
 
     try {
       await this.webhookEventRepository.save(newEvent);
     } catch (error) {
-      // Manejo de condición de carrera (PostgreSQL unique_violation 23505)
       if ((error as { code?: string })?.code === '23505') {
-        this.logger.log(`Webhook concurrente duplicado detectado por restricción UNIQUE: ${eventId}`);
+        this.logger.log(`Webhook concurrente duplicado detectado por PK event_id: ${eventId}`);
         return {
           received: true,
           idempotent: true,
@@ -106,7 +104,9 @@ export class WebhooksController {
     }
 
     if (!audit) {
-      this.logger.warn(`Webhook ${eventId} recibido sin auditoría asociada (reference=${reference}).`);
+      this.logger.warn(
+        `Webhook ${eventId} recibido sin auditoría asociada (peyChargeId=${peyChargeId}).`,
+      );
       return {
         received: true,
         idempotent: false,
@@ -125,14 +125,13 @@ export class WebhooksController {
 
     if (isPaidEvent) {
       await this.auditsService.markPaidAndScheduleAnalysis(audit);
-      newEvent.processed = true;
-      await this.webhookEventRepository.save(newEvent);
     }
 
     return {
       received: true,
       idempotent: false,
       eventId,
+      peyChargeId: audit.peyChargeId,
       auditId: audit.id,
       status: audit.status,
     };

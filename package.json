@@ -1,0 +1,18 @@
+{
+  "name": "secpulse-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SecPulse AI monorepo (NestJS backend, Next.js + Tailwind frontend, PostgreSQL 16 via Docker Compose)",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=backend && npm run build --workspace=frontend",
+    "dev:backend": "npm run start:dev --workspace=backend",
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
+  }
+}

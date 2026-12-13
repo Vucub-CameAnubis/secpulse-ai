@@ -1,28 +1,19 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
 
 @Entity({ name: 'webhook_events' })
 export class WebhookEvent {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
-
-  @Column({ name: 'event_id', type: 'varchar', length: 128, unique: true })
+  @PrimaryColumn({ name: 'event_id', type: 'varchar', length: 128 })
   eventId: string;
 
-  @Column({ type: 'varchar', length: 32, default: 'pey' })
-  provider: string;
+  @Column({ name: 'pey_charge_id', type: 'varchar', length: 128, nullable: true })
+  peyChargeId: string | null;
 
   @Column({ name: 'event_type', type: 'varchar', length: 64, default: 'payment.completed' })
   eventType: string;
 
-  @Column({ name: 'audit_id', type: 'uuid', nullable: true })
-  auditId: string | null;
+  @Column({ name: 'raw_payload', type: 'jsonb' })
+  rawPayload: Record<string, unknown>;
 
-  @Column({ type: 'jsonb' })
-  payload: Record<string, unknown>;
-
-  @Column({ type: 'boolean', default: false })
-  processed: boolean;
-
-  @CreateDateColumn({ name: 'received_at', type: 'timestamptz' })
-  receivedAt: Date;
+  @CreateDateColumn({ name: 'processed_at', type: 'timestamptz' })
+  processedAt: Date;
 }

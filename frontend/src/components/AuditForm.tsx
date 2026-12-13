@@ -2,7 +2,7 @@
 
 import { useState, FormEvent } from 'react';
 import { Code2, Globe, ShieldAlert, ArrowRight, Loader2 } from 'lucide-react';
-import type { AuditType, CreateAuditPayload } from '@/lib/api';
+import type { CreateAuditPayload, ScanType } from '@/lib/api';
 
 interface AuditFormProps {
   onSubmit: (payload: CreateAuditPayload) => Promise<void>;
@@ -19,18 +19,18 @@ app.get('/api/user', async (req, res) => {
 });`;
 
 export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
-  const [type, setType] = useState<AuditType>('CODE');
-  const [target, setTarget] = useState('');
-  const [consentAccepted, setConsentAccepted] = useState(false);
+  const [scanType, setScanType] = useState<ScanType>('CODE');
+  const [targetInput, setTargetInput] = useState('');
+  const [legalConsent, setLegalConsent] = useState(false);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!target.trim() || !consentAccepted || isSubmitting) return;
+    if (!targetInput.trim() || !legalConsent || isSubmitting) return;
 
     await onSubmit({
-      type,
-      target: target.trim(),
-      consentAccepted,
+      scanType,
+      targetInput: targetInput.trim(),
+      legalConsent,
     });
   };
 
@@ -39,7 +39,6 @@ export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
       onSubmit={handleSubmit}
       className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 sm:p-8 shadow-2xl shadow-black/40 space-y-6"
     >
-      {/* Selector Código / URL */}
       <div>
         <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
           1. Selecciona el tipo de auditoría defensiva
@@ -48,11 +47,11 @@ export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
           <button
             type="button"
             onClick={() => {
-              setType('CODE');
-              setTarget('');
+              setScanType('CODE');
+              setTargetInput('');
             }}
             className={`flex items-center justify-center gap-2.5 rounded-xl border px-4 py-3.5 text-sm font-medium transition ${
-              type === 'CODE'
+              scanType === 'CODE'
                 ? 'border-emerald-500/70 bg-emerald-500/10 text-emerald-300 shadow-inner shadow-emerald-500/10'
                 : 'border-slate-800 bg-cyber-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
             }`}
@@ -64,11 +63,11 @@ export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
           <button
             type="button"
             onClick={() => {
-              setType('URL');
-              setTarget('');
+              setScanType('URL');
+              setTargetInput('');
             }}
             className={`flex items-center justify-center gap-2.5 rounded-xl border px-4 py-3.5 text-sm font-medium transition ${
-              type === 'URL'
+              scanType === 'URL'
                 ? 'border-cyan-500/70 bg-cyan-500/10 text-cyan-300 shadow-inner shadow-cyan-500/10'
                 : 'border-slate-800 bg-cyber-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
             }`}
@@ -79,21 +78,20 @@ export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
         </div>
       </div>
 
-      {/* Campo objetivo */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <label
             htmlFor="audit-target"
             className="text-xs font-semibold uppercase tracking-wider text-slate-400"
           >
-            {type === 'CODE'
+            {scanType === 'CODE'
               ? '2. Pega el fragmento de código a auditar'
               : '2. Ingresa la URL pública para inspección pasiva'}
           </label>
-          {type === 'CODE' && (
+          {scanType === 'CODE' && (
             <button
               type="button"
-              onClick={() => setTarget(SAMPLE_VULNERABLE_CODE)}
+              onClick={() => setTargetInput(SAMPLE_VULNERABLE_CODE)}
               className="text-xs text-emerald-400 hover:text-emerald-300 underline underline-offset-2"
             >
               Cargar ejemplo de prueba
@@ -101,13 +99,13 @@ export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
           )}
         </div>
 
-        {type === 'CODE' ? (
+        {scanType === 'CODE' ? (
           <textarea
             id="audit-target"
             rows={8}
             required
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
+            value={targetInput}
+            onChange={(e) => setTargetInput(e.target.value)}
             placeholder="Pega aquí tu código TypeScript, JavaScript, Python, SQL, Dockerfile, etc. (máx. 20,000 caracteres)"
             className="w-full rounded-xl border border-slate-800 bg-cyber-950 p-4 font-mono text-xs sm:text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/70 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
@@ -116,26 +114,25 @@ export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
             id="audit-target"
             type="url"
             required
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
+            value={targetInput}
+            onChange={(e) => setTargetInput(e.target.value)}
             placeholder="https://tu-dominio.com"
             className="w-full rounded-xl border border-slate-800 bg-cyber-950 px-4 py-3.5 font-mono text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500/70 focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
           />
         )}
         <p className="mt-2 text-xs text-slate-500">
-          {type === 'CODE'
+          {scanType === 'CODE'
             ? 'Recomendación: omite contraseñas o llaves productivas reales antes de enviar el fragmento.'
             : 'Inspección estrictamente pasiva de cabeceras HTTP/TLS públicas (sin pruebas intrusivas ni escaneo de puertos).'}
         </p>
       </div>
 
-      {/* Checkbox legal */}
       <label className="flex items-start gap-3 rounded-xl border border-slate-800/80 bg-cyber-950/70 p-4 cursor-pointer hover:border-slate-700 transition">
         <input
           type="checkbox"
           required
-          checked={consentAccepted}
-          onChange={(e) => setConsentAccepted(e.target.checked)}
+          checked={legalConsent}
+          onChange={(e) => setLegalConsent(e.target.checked)}
           className="mt-1 h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500/40"
         />
         <span className="text-xs sm:text-sm text-slate-300 leading-relaxed">
@@ -160,7 +157,7 @@ export function AuditForm({ onSubmit, isSubmitting, error }: AuditFormProps) {
 
         <button
           type="submit"
-          disabled={!target.trim() || !consentAccepted || isSubmitting}
+          disabled={!targetInput.trim() || !legalConsent || isSubmitting}
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSubmitting ? (

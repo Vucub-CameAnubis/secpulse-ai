@@ -1,22 +1,22 @@
-import { IsBoolean, IsEnum, IsNotEmpty, IsString, MaxLength, Equals } from 'class-validator';
+import { Equals, IsBoolean, IsEnum, IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
-export enum AuditType {
+export enum ScanType {
   CODE = 'CODE',
   URL = 'URL',
 }
 
 export class CreateAuditDto {
-  @IsEnum(AuditType, { message: 'El tipo de auditoría debe ser CODE o URL.' })
-  type: AuditType;
+  @IsEnum(ScanType, { message: 'scanType debe ser CODE o URL.' })
+  scanType: ScanType;
 
-  @IsString({ message: 'El objetivo debe ser una cadena de texto válida.' })
+  @IsString({ message: 'targetInput debe ser una cadena de texto válida.' })
   @IsNotEmpty({ message: 'Debes proporcionar el fragmento de código o la URL a analizar.' })
   @MaxLength(20000, { message: 'El contenido excede el límite máximo de 20,000 caracteres.' })
-  target: string;
+  targetInput: string;
 
-  @IsBoolean({ message: 'consentAccepted debe ser booleano.' })
+  @IsBoolean({ message: 'legalConsent debe ser booleano.' })
   @Equals(true, {
     message: 'Debes aceptar el aviso legal y confirmar que cuentas con autorización para auditar este activo.',
   })
-  consentAccepted: boolean;
+  legalConsent: boolean;
 }

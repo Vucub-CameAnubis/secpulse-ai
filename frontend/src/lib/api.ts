@@ -1,10 +1,8 @@
-export type AuditType = 'CODE' | 'URL';
+export type ScanType = 'CODE' | 'URL';
 
 export type AuditStatus = 'PENDING_PAYMENT' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
 
-export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-
-export interface ScanFindings {
+export interface RawHeadersSnapshot {
   requestedUrl: string;
   finalUrl: string;
   httpsEnabled: boolean;
@@ -20,28 +18,23 @@ export interface ScanFindings {
 
 export interface AuditResponse {
   id: string;
-  type: AuditType;
-  target: string;
-  consentAccepted: boolean;
-  status: AuditStatus;
+  scanType: ScanType;
+  targetInput: string;
+  legalConsent: boolean;
   amountMxn: string;
-  peyReference: string | null;
-  qrData: string | null;
-  scanFindings: ScanFindings | null;
+  peyChargeId: string | null;
+  qrPayload: string | null;
+  status: AuditStatus;
+  rawHeaders: RawHeadersSnapshot | null;
   reportMarkdown: string | null;
-  remediationPatch: string | null;
-  riskLevel: RiskLevel | null;
-  errorMessage: string | null;
-  paidAt: string | null;
-  completedAt: string | null;
   createdAt: string;
-  updatedAt: string;
+  paidAt: string | null;
 }
 
 export interface CreateAuditPayload {
-  type: AuditType;
-  target: string;
-  consentAccepted: boolean;
+  scanType: ScanType;
+  targetInput: string;
+  legalConsent: boolean;
 }
 
 const API_BASE_URL =
@@ -91,15 +84,15 @@ export async function getAudit(id: string): Promise<AuditResponse> {
 
 export async function simulatePeyPaymentWebhook(params: {
   auditId: string;
-  reference: string;
+  peyChargeId: string;
 }): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/webhooks/pey`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      eventId: `demo_${params.reference}`,
+      eventId: `evt_demo_${params.peyChargeId}`,
       eventType: 'payment.completed',
-      reference: params.reference,
+      peyChargeId: params.peyChargeId,
       auditId: params.auditId,
       status: 'PAID',
     }),

@@ -68,12 +68,12 @@ secpulse-ai/
    curl -X POST http://localhost:4000/api/audits \
      -H "Content-Type: application/json" \
      -d '{
-       "type": "CODE",
-       "target": "const query = \"SELECT * FROM users WHERE id = \" + req.query.id; db.query(query);",
-       "consentAccepted": true
+       "scanType": "CODE",
+       "targetInput": "const query = \"SELECT * FROM users WHERE id = \" + req.query.id; db.query(query);",
+       "legalConsent": true
      }'
    ```
-   Anota los campos `id` y `peyReference` de la respuesta.
+   Anota los campos `id` y `peyChargeId` de la respuesta.
 
 2. **Simular confirmación de pago desde Pey (`POST /api/webhooks/pey`)**:
    ```bash
@@ -82,7 +82,7 @@ secpulse-ai/
      -d '{
        "eventId": "evt_demo_001",
        "eventType": "payment.completed",
-       "reference": "<PEY_REFERENCE>",
+       "peyChargeId": "<PEY_CHARGE_ID>",
        "status": "PAID"
      }'
    ```

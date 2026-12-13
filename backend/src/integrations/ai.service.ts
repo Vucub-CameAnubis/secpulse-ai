@@ -1,23 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuditType } from '../audits/dto/create-audit.dto';
-import { RiskLevel, ScanFindings } from '../audits/entities/audit.entity';
+import { ScanType } from '../audits/dto/create-audit.dto';
+import { RawHeadersSnapshot } from '../audits/entities/audit.entity';
 
-export interface AiSecurityAnalysis {
-  riskLevel: RiskLevel;
-  reportMarkdown: string;
-  remediationPatch: string;
-}
+type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 const SECURITY_SYSTEM_PROMPT = `Eres SecPulse AI, un ingeniero senior de AppSec y ciberseguridad defensiva.
 Tu tarea es realizar un análisis estrictamente defensivo sobre el código fuente o los hallazgos pasivos de cabeceras HTTP proporcionados.
 REGLAS:
 1. Nunca generes exploits activos, payloads ofensivos ni instrucciones de ataque.
 2. Clasifica los hallazgos según OWASP Top 10 y CWE aplicables.
-3. Responde ÚNICAMENTE en español con un objeto JSON válido con las claves exactas:
-   - "riskLevel": "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
-   - "reportMarkdown": reporte detallado en Markdown (Resumen Ejecutivo, Hallazgos con severidad, Recomendaciones de endurecimiento)
-   - "remediationPatch": bloque de código o configuración listo para copiar y aplicar como parche defensivo (sin fences Markdown).`;
+3. Responde en español en formato Markdown claro con estas secciones:
+   - # Reporte de Auditoría — SecPulse AI
+   - ## Resumen Ejecutivo (incluye **Nivel de riesgo global**: LOW | MEDIUM | HIGH | CRITICAL)
+   - ## Hallazgos Detallados
+   - ## Parche Defensivo Sugerido (incluye un bloque de código fenced ready-to-copy).`;
 
 @Injectable()
 export class AiService {
@@ -26,10 +23,10 @@ export class AiService {
   constructor(private readonly configService: ConfigService) {}
 
   async generateSecurityReport(params: {
-    type: AuditType;
-    target: string;
-    scanFindings?: ScanFindings | null;
-  }): Promise<AiSecurityAnalysis> {
+    scanType: ScanType;
+    targetInput: string;
+    rawHeaders?: RawHeadersSnapshot | null;
+  }): Promise<string> {
     const apiUrl = this.configService.get<string>(
       'AI_API_URL',
       'https://api.openai.com/v1/chat/completions',
@@ -39,14 +36,16 @@ export class AiService {
     const mockMode = this.configService.get<string>('AI_MOCK_MODE', 'true') === 'true';
 
     if (mockMode || !apiKey) {
-      this.logger.log('Ejecutando motor heurístico local de análisis defensivo (AI_MOCK_MODE activo o sin AI_API_KEY).');
-      return this.generateDeterministicAnalysis(params);
+      this.logger.log(
+        'Ejecutando motor heurístico local de análisis defensivo (AI_MOCK_MODE activo o sin AI_API_KEY).',
+      );
+      return this.generateDeterministicReport(params);
     }
 
     const userPrompt =
-      params.type === AuditType.CODE
-        ? `Analiza defensivamente el siguiente fragmento de código fuente y propone un parche seguro:\n\n\`\`\`\n${params.target}\n\`\`\``
-        : `Analiza defensivamente la postura de seguridad pasiva de la URL "${params.target}" con base en la inspección pasiva de cabeceras HTTP:\n\n${JSON.stringify(params.scanFindings, null, 2)}`;
+      params.scanType === ScanType.CODE
+        ? `Analiza defensivamente el siguiente fragmento de código fuente y propone un parche seguro:\n\n\`\`\`\n${params.targetInput}\n\`\`\``
+        : `Analiza defensivamente la postura de seguridad pasiva de la URL "${params.targetInput}" con base en la inspección pasiva de cabeceras HTTP:\n\n${JSON.stringify(params.rawHeaders, null, 2)}`;
 
     try {
       const response = await fetch(apiUrl, {
@@ -58,7 +57,6 @@ export class AiService {
         body: JSON.stringify({
           model,
           temperature: 0.2,
-          response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: SECURITY_SYSTEM_PROMPT },
             { role: 'user', content: userPrompt },
@@ -70,54 +68,38 @@ export class AiService {
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
         this.logger.error(`Error del proveedor LLM (${response.status}): ${errBody}`);
-        return this.generateDeterministicAnalysis(params);
+        return this.generateDeterministicReport(params);
       }
 
       const data = (await response.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
-      const rawContent = data.choices?.[0]?.message?.content;
+      const content = data.choices?.[0]?.message?.content?.trim();
 
-      if (!rawContent) {
+      if (!content) {
         this.logger.warn('Respuesta vacía del LLM; usando análisis heurístico de respaldo.');
-        return this.generateDeterministicAnalysis(params);
+        return this.generateDeterministicReport(params);
       }
 
-      const parsed = JSON.parse(rawContent) as Partial<AiSecurityAnalysis>;
-      const validRisks: RiskLevel[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
-      const riskLevel: RiskLevel = validRisks.includes(parsed.riskLevel as RiskLevel)
-        ? (parsed.riskLevel as RiskLevel)
-        : 'MEDIUM';
-
-      return {
-        riskLevel,
-        reportMarkdown:
-          typeof parsed.reportMarkdown === 'string' && parsed.reportMarkdown.trim().length > 0
-            ? parsed.reportMarkdown
-            : this.generateDeterministicAnalysis(params).reportMarkdown,
-        remediationPatch:
-          typeof parsed.remediationPatch === 'string' && parsed.remediationPatch.trim().length > 0
-            ? parsed.remediationPatch
-            : this.generateDeterministicAnalysis(params).remediationPatch,
-      };
+      return content;
     } catch (error) {
       this.logger.error(`Fallo al invocar el LLM: ${(error as Error).message}. Usando análisis de respaldo.`);
-      return this.generateDeterministicAnalysis(params);
+      return this.generateDeterministicReport(params);
     }
   }
 
-  private generateDeterministicAnalysis(params: {
-    type: AuditType;
-    target: string;
-    scanFindings?: ScanFindings | null;
-  }): AiSecurityAnalysis {
-    if (params.type === AuditType.URL) {
-      return this.analyzeUrlHeuristically(params.target, params.scanFindings);
+  private generateDeterministicReport(params: {
+    scanType: ScanType;
+    targetInput: string;
+    rawHeaders?: RawHeadersSnapshot | null;
+  }): string {
+    if (params.scanType === ScanType.URL) {
+      return this.analyzeUrlHeuristically(params.targetInput, params.rawHeaders);
     }
-    return this.analyzeCodeHeuristically(params.target);
+    return this.analyzeCodeHeuristically(params.targetInput);
   }
 
-  private analyzeUrlHeuristically(url: string, findings?: ScanFindings | null): AiSecurityAnalysis {
+  private analyzeUrlHeuristically(url: string, findings?: RawHeadersSnapshot | null): string {
     const missing = findings?.missingHeaders ?? [];
     const disclosures = findings?.disclosureHeaders ?? {};
     const cookieWarnings = findings?.cookieWarnings ?? [];
@@ -176,26 +158,20 @@ export class AiService {
       );
     }
 
-    const reportMarkdown = `# Reporte de Auditoría Pasiva Web — SecPulse AI
+    return `# Reporte de Auditoría Pasiva Web — SecPulse AI
 
 ## Resumen Ejecutivo
 - **Objetivo analizado**: \`${findings?.finalUrl ?? url}\`
 - **Código HTTP**: \`${findings?.statusCode ?? 'N/A'}\` (${findings?.responseTimeMs ?? 0} ms)
 - **Puntaje pasivo de cabeceras**: **${score}/100**
-- **Nivel de riesgo estimado**: **${riskLevel}**
+- **Nivel de riesgo global**: **${riskLevel}**
 
-## Hallazgos Detectados (Inspección Pasiva)
+## Hallazgos Detallados (Inspección Pasiva)
 ${findingLines.join('\n')}
 
-## Recomendaciones Defensivas (OWASP Secure Headers)
-1. Fuerza redirección permanente \`301\` a HTTPS y habilita HSTS con \`includeSubDomains\`.
-2. Define una política \`Content-Security-Policy\` restrictiva evitando \`unsafe-inline\` y \`unsafe-eval\`.
-3. Elimina cabeceras de fingerprint (\`X-Powered-By\`, versión en \`Server\`).
-4. Asegúrate de emitir cookies de sesión con \`HttpOnly; Secure; SameSite=Lax\`.
-
-> *Nota: Este análisis es estrictamente pasivo y se limita a cabeceras HTTP públicas.*`;
-
-    const remediationPatch = `# Configuración recomendada de cabeceras seguras (Nginx / Reverse Proxy)
+## Parche Defensivo Sugerido
+\`\`\`nginx
+# Configuración recomendada de cabeceras seguras (Nginx / Reverse Proxy)
 server_tokens off;
 
 add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
@@ -204,18 +180,14 @@ add_header X-Frame-Options "DENY" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
-proxy_hide_header X-Powered-By;`;
+proxy_hide_header X-Powered-By;
+\`\`\`
 
-    return {
-      riskLevel,
-      reportMarkdown,
-      remediationPatch,
-    };
+> *Nota: Este análisis es estrictamente pasivo y se limita a cabeceras HTTP públicas.*`;
   }
 
-  private analyzeCodeHeuristically(code: string): AiSecurityAnalysis {
+  private analyzeCodeHeuristically(code: string): string {
     interface PatternCheck {
-      id: string;
       severity: RiskLevel;
       title: string;
       cwe: string;
@@ -226,7 +198,6 @@ proxy_hide_header X-Powered-By;`;
 
     const checks: PatternCheck[] = [
       {
-        id: 'sqli',
         severity: 'CRITICAL',
         title: 'Posible Inyección SQL por concatenación de cadenas',
         cwe: 'CWE-89 / OWASP A03:2021',
@@ -240,7 +211,6 @@ const result = await db.query(
 );`,
       },
       {
-        id: 'code-exec',
         severity: 'CRITICAL',
         title: 'Ejecución dinámica de código o comandos del sistema',
         cwe: 'CWE-94 / CWE-78',
@@ -257,7 +227,6 @@ if (!ALLOWED_ARGS.has(userArg)) {
 execFile('/usr/bin/my-safe-cli', [userArg], { shell: false });`,
       },
       {
-        id: 'xss',
         severity: 'HIGH',
         title: 'Riesgo de Cross-Site Scripting (XSS)',
         cwe: 'CWE-79 / OWASP A03:2021',
@@ -267,11 +236,9 @@ execFile('/usr/bin/my-safe-cli', [userArg], { shell: false });`,
         patch: `// Parche seguro: renderiza texto plano o sanitiza HTML con DOMPurify
 import DOMPurify from 'dompurify';
 
-const safeHtml = DOMPurify.sanitize(untrustedInput, { USE_PROFILES: { html: true } });
-// En React prefiere renderizado declarativo: <div>{untrustedInput}</div>`,
+const safeHtml = DOMPurify.sanitize(untrustedInput, { USE_PROFILES: { html: true } });`,
       },
       {
-        id: 'secrets',
         severity: 'HIGH',
         title: 'Posible credencial o secreto hardcodeado en el código',
         cwe: 'CWE-798 / OWASP A07:2021',
@@ -285,7 +252,6 @@ if (!secret) {
 }`,
       },
       {
-        id: 'weak-crypto',
         severity: 'MEDIUM',
         title: 'Uso de algoritmo criptográfico débil o PRNG inseguro',
         cwe: 'CWE-327 / CWE-338',
@@ -325,12 +291,12 @@ const passwordHash = scryptSync(plainPassword, salt, 64).toString('hex');`,
                 `### ${index + 1}. [${item.severity}] ${item.title}\n- **Referencia**: \`${item.cwe}\`\n- **Descripción**: ${item.detail}`,
             )
             .join('\n\n')
-        : `### 1. [LOW] Sin patrones críticos obvios detectados\n- **Observación**: No se identificaron patrones clásicos de inyección SQL, XSS directo, \`eval\` ni secretos literales.\n- **Recomendación**: Complementa esta revisión con pruebas unitarias de autorización, validación estricta de esquemas y análisis de dependencias (\`npm audit\`).`;
+        : `### 1. [LOW] Sin patrones críticos obvios detectados\n- **Observación**: No se identificaron patrones clásicos de inyección SQL, XSS directo, \`eval\` ni secretos literales.\n- **Recomendación**: Complementa esta revisión con validación estricta de esquemas y análisis de dependencias (\`npm audit\`).`;
 
     const combinedPatch =
       matched.length > 0
         ? matched.map((item) => item.patch).join('\n\n')
-        : `// Buenas prácticas defensivas recomendadas (validación de entrada + manejo seguro)
+        : `// Buenas prácticas defensivas recomendadas (validación de entrada)
 import { z } from 'zod';
 
 const InputSchema = z.object({
@@ -342,7 +308,7 @@ export function handleRequest(rawInput: unknown) {
   return { ok: true, id };
 }`;
 
-    const reportMarkdown = `# Reporte de Auditoría Estática de Código — SecPulse AI
+    return `# Reporte de Auditoría Estática de Código — SecPulse AI
 
 ## Resumen Ejecutivo
 - **Tipo de auditoría**: Análisis defensivo de código fuente
@@ -353,16 +319,9 @@ export function handleRequest(rawInput: unknown) {
 ## Hallazgos Detallados
 ${findingsMarkdown}
 
-## Checklist de Remediación Defensiva
-1. Valida y tipa toda entrada externa en los bordes de la aplicación (DTOs / esquemas estrictos).
-2. Aplica principio de mínimo privilegio en consultas a base de datos y permisos de ejecución.
-3. Mantén secretos fuera del código fuente mediante variables de entorno y rotación periódica.
-4. Ejecuta el parche propuesto en la sección inferior y valida con pruebas automatizadas.`;
-
-    return {
-      riskLevel: highestRisk,
-      reportMarkdown,
-      remediationPatch: combinedPatch,
-    };
+## Parche Defensivo Sugerido
+\`\`\`typescript
+${combinedPatch}
+\`\`\``;
   }
 }

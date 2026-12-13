@@ -33,7 +33,6 @@ export function PaymentQrCard({
   const [pollError, setPollError] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
 
-  // Polling cada 2 segundos hasta que la auditoría pase a COMPLETED o FAILED
   useEffect(() => {
     if (audit.status === 'COMPLETED' || audit.status === 'FAILED') {
       return;
@@ -64,13 +63,13 @@ export function PaymentQrCard({
   }, [audit.id, audit.status, onStatusUpdate]);
 
   const handleSimulatePayment = async () => {
-    if (!audit.peyReference || simulating) return;
+    if (!audit.peyChargeId || simulating) return;
     setSimulating(true);
     setPollError(null);
     try {
       await simulatePeyPaymentWebhook({
         auditId: audit.id,
-        reference: audit.peyReference,
+        peyChargeId: audit.peyChargeId,
       });
       const latest = await getAudit(audit.id);
       onStatusUpdate(latest);
@@ -98,7 +97,7 @@ export function PaymentQrCard({
                 : 'Escanea tu código QR CoDi'}
             </h2>
             <p className="text-xs text-slate-400">
-              Referencia: <span className="font-mono text-slate-200">{audit.peyReference || audit.id}</span>
+              Cargo Pey: <span className="font-mono text-slate-200">{audit.peyChargeId || audit.id}</span>
             </p>
           </div>
         </div>
@@ -123,7 +122,7 @@ export function PaymentQrCard({
                 Pago CoDi verificado correctamente
               </p>
               <p className="text-sm text-slate-400">
-                Ejecutando {audit.type === 'URL' ? 'inspección pasiva de cabeceras HTTP y ' : ''}
+                Ejecutando {audit.scanType === 'URL' ? 'inspección pasiva de cabeceras HTTP y ' : ''}
                 análisis defensivo con IA. Esto toma solo unos segundos...
               </p>
             </div>
@@ -135,14 +134,14 @@ export function PaymentQrCard({
               Ocurrió un problema durante el análisis
             </p>
             <p className="text-sm text-slate-400">
-              {audit.errorMessage || 'No fue posible completar el análisis de seguridad.'}
+              {audit.reportMarkdown || 'No fue posible completar el análisis de seguridad.'}
             </p>
           </div>
         ) : (
           <>
             <div className="rounded-2xl bg-white p-4 shadow-xl shadow-emerald-500/10">
               <QRCodeSVG
-                value={audit.qrData || audit.peyReference || audit.id}
+                value={audit.qrPayload || audit.peyChargeId || audit.id}
                 size={220}
                 level="M"
                 includeMargin={false}
@@ -159,7 +158,7 @@ export function PaymentQrCard({
               </div>
             </div>
 
-            {DEMO_MODE && audit.peyReference && (
+            {DEMO_MODE && audit.peyChargeId && (
               <div className="w-full max-w-md rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-2.5">
                 <p className="text-xs text-cyan-200">
                   <strong>Modo Sandbox / Desarrollo activo:</strong> puedes simular la notificación

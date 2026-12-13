@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -12,7 +12,9 @@ import {
   Terminal,
   Globe,
 } from 'lucide-react';
-import type { AuditResponse, RiskLevel } from '@/lib/api';
+import type { AuditResponse } from '@/lib/api';
+
+type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 interface SecurityReportProps {
   audit: AuditResponse;
@@ -38,22 +40,41 @@ const RISK_STYLES: Record<RiskLevel, { badge: string; label: string }> = {
   },
 };
 
+function extractPatchFromMarkdown(markdown: string | null): string | null {
+  if (!markdown) return null;
+  const codeBlocks = [...markdown.matchAll(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g)];
+  if (codeBlocks.length === 0) return null;
+  return codeBlocks[codeBlocks.length - 1][1].trim();
+}
+
+function inferRiskLevel(markdown: string | null): RiskLevel {
+  if (!markdown) return 'MEDIUM';
+  const match = markdown.match(/\b(CRITICAL|HIGH|MEDIUM|LOW)\b/i);
+  if (match) {
+    return match[1].toUpperCase() as RiskLevel;
+  }
+  return 'MEDIUM';
+}
+
 export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
   const [copied, setCopied] = useState(false);
 
-  const risk = audit.riskLevel || 'MEDIUM';
+  const extractedPatch = useMemo(
+    () => extractPatchFromMarkdown(audit.reportMarkdown),
+    [audit.reportMarkdown],
+  );
+  const risk = useMemo(() => inferRiskLevel(audit.reportMarkdown), [audit.reportMarkdown]);
   const riskStyle = RISK_STYLES[risk];
 
   const handleCopyPatch = async () => {
-    if (!audit.remediationPatch) return;
+    if (!extractedPatch) return;
     try {
-      await navigator.clipboard.writeText(audit.remediationPatch);
+      await navigator.clipboard.writeText(extractedPatch);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
     } catch {
-      // Fallback para navegadores restringidos
       const textarea = document.createElement('textarea');
-      textarea.value = audit.remediationPatch;
+      textarea.value = extractedPatch;
       document.body.appendChild(textarea);
       textarea.select();
       document.execCommand('copy');
@@ -65,7 +86,6 @@ export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
 
   return (
     <div className="space-y-6">
-      {/* Encabezado de resumen */}
       <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 shadow-2xl shadow-black/40">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -86,8 +106,11 @@ export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-400">
-                Modalidad: <strong className="text-slate-200">{audit.type === 'URL' ? 'Inspección pasiva URL' : 'Código fuente'}</strong> ·
-                Referencia CoDi: <span className="font-mono text-slate-300">{audit.peyReference}</span>
+                Modalidad:{' '}
+                <strong className="text-slate-200">
+                  {audit.scanType === 'URL' ? 'Inspección pasiva URL' : 'Código fuente'}
+                </strong>{' '}
+                · Cargo CoDi: <span className="font-mono text-slate-300">{audit.peyChargeId}</span>
               </p>
             </div>
           </div>
@@ -102,40 +125,38 @@ export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
           </button>
         </div>
 
-        {/* Resumen rápido de cabeceras HTTP si fue auditoría de URL */}
-        {audit.scanFindings && (
+        {audit.rawHeaders && (
           <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 border-t border-slate-800">
             <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
               <span className="text-[11px] text-slate-400 flex items-center gap-1">
                 <Globe className="h-3 w-3" /> Puntaje HTTP
               </span>
               <p className="mt-1 font-mono text-lg font-bold text-emerald-400">
-                {audit.scanFindings.securityScore}/100
+                {audit.rawHeaders.securityScore}/100
               </p>
             </div>
             <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
               <span className="text-[11px] text-slate-400">HTTPS</span>
               <p className="mt-1 font-mono text-sm font-semibold text-white">
-                {audit.scanFindings.httpsEnabled ? 'Activo' : 'No detectado'}
+                {audit.rawHeaders.httpsEnabled ? 'Activo' : 'No detectado'}
               </p>
             </div>
             <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
               <span className="text-[11px] text-slate-400">HTTP Status</span>
               <p className="mt-1 font-mono text-sm font-semibold text-white">
-                {audit.scanFindings.statusCode || 'N/A'} ({audit.scanFindings.responseTimeMs} ms)
+                {audit.rawHeaders.statusCode || 'N/A'} ({audit.rawHeaders.responseTimeMs} ms)
               </p>
             </div>
             <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
               <span className="text-[11px] text-slate-400">Cabeceras faltantes</span>
               <p className="mt-1 font-mono text-sm font-semibold text-amber-300">
-                {audit.scanFindings.missingHeaders.length}
+                {audit.rawHeaders.missingHeaders.length}
               </p>
             </div>
           </div>
         )}
       </div>
 
-      {/* Reporte Markdown */}
       <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 sm:p-8 shadow-2xl shadow-black/40">
         <div className="markdown-report">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -144,13 +165,12 @@ export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
         </div>
       </div>
 
-      {/* Parche de remediación con botón Copiar */}
-      {audit.remediationPatch && (
+      {extractedPatch && (
         <div className="rounded-2xl border border-emerald-500/30 bg-cyber-900/95 overflow-hidden shadow-2xl shadow-black/40">
           <div className="flex items-center justify-between gap-4 border-b border-slate-800 bg-cyber-950/90 px-5 py-3.5">
             <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
               <Terminal className="h-4 w-4" />
-              <span>Parche defensivo sugerido</span>
+              <span>Parche defensivo listo para copiar</span>
             </div>
 
             <button
@@ -173,7 +193,7 @@ export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
           </div>
 
           <pre className="overflow-x-auto p-5 font-mono text-xs sm:text-sm text-slate-200 leading-relaxed bg-cyber-950/60">
-            <code>{audit.remediationPatch}</code>
+            <code>{extractedPatch}</code>
           </pre>
         </div>
       )}

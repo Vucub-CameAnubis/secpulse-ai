@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { lookup } from 'dns/promises';
 import { isIP } from 'net';
-import { ScanFindings } from '../audits/entities/audit.entity';
+import { RawHeadersSnapshot } from '../audits/entities/audit.entity';
 
 const RECOMMENDED_SECURITY_HEADERS = [
   'strict-transport-security',
@@ -45,10 +45,9 @@ export class ScannerService {
     return parsed;
   }
 
-  async inspectHeaders(rawUrl: string): Promise<ScanFindings> {
+  async inspectHeaders(rawUrl: string): Promise<RawHeadersSnapshot> {
     const parsedUrl = this.validatePublicUrl(rawUrl);
 
-    // Resolución DNS previa para mitigar SSRF hacia IPs privadas/metadatos
     try {
       const addresses = await lookup(parsedUrl.hostname, { all: true });
       for (const entry of addresses) {
@@ -78,7 +77,6 @@ export class ScannerService {
         signal: AbortSignal.timeout(8_000),
       });
 
-      // Algunos servidores rechazan HEAD (405/501); hacemos GET ligero pasivo sin consumir cuerpo masivo
       if (response.status === 405 || response.status === 501) {
         response = await fetch(parsedUrl.toString(), {
           method: 'GET',
@@ -163,7 +161,6 @@ export class ScannerService {
       notes.push('Todas las cabeceras principales de endurecimiento HTTP están presentes.');
     }
 
-    // Cálculo de puntaje pasivo (0 - 100)
     let score = 100;
     if (!httpsEnabled) score -= 25;
     score -= missingHeaders.length * 10;

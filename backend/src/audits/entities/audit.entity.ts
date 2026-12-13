@@ -1,11 +1,5 @@
-import {
-  Column,
-  CreateDateColumn,
-  Entity,
-  PrimaryGeneratedColumn,
-  UpdateDateColumn,
-} from 'typeorm';
-import { AuditType } from '../dto/create-audit.dto';
+import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { ScanType } from '../dto/create-audit.dto';
 
 export enum AuditStatus {
   PENDING_PAYMENT = 'PENDING_PAYMENT',
@@ -14,9 +8,7 @@ export enum AuditStatus {
   FAILED = 'FAILED',
 }
 
-export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-
-export interface ScanFindings {
+export interface RawHeadersSnapshot {
   requestedUrl: string;
   finalUrl: string;
   httpsEnabled: boolean;
@@ -35,51 +27,36 @@ export class Audit {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ type: 'varchar', length: 16 })
-  type: AuditType;
+  @Column({ name: 'scan_type', type: 'varchar', length: 16 })
+  scanType: ScanType;
 
-  @Column({ type: 'text' })
-  target: string;
+  @Column({ name: 'target_input', type: 'text' })
+  targetInput: string;
 
-  @Column({ name: 'consent_accepted', type: 'boolean', default: false })
-  consentAccepted: boolean;
-
-  @Column({ type: 'varchar', length: 24, default: AuditStatus.PENDING_PAYMENT })
-  status: AuditStatus;
+  @Column({ name: 'legal_consent', type: 'boolean', default: false })
+  legalConsent: boolean;
 
   @Column({ name: 'amount_mxn', type: 'numeric', precision: 10, scale: 2, default: '15.00' })
   amountMxn: string;
 
-  @Column({ name: 'pey_reference', type: 'varchar', length: 128, nullable: true, unique: true })
-  peyReference: string | null;
+  @Column({ name: 'pey_charge_id', type: 'varchar', length: 128, nullable: true, unique: true })
+  peyChargeId: string | null;
 
-  @Column({ name: 'qr_data', type: 'text', nullable: true })
-  qrData: string | null;
+  @Column({ name: 'qr_payload', type: 'text', nullable: true })
+  qrPayload: string | null;
 
-  @Column({ name: 'scan_findings', type: 'jsonb', nullable: true })
-  scanFindings: ScanFindings | null;
+  @Column({ type: 'varchar', length: 24, default: AuditStatus.PENDING_PAYMENT })
+  status: AuditStatus;
+
+  @Column({ name: 'raw_headers', type: 'jsonb', nullable: true })
+  rawHeaders: RawHeadersSnapshot | null;
 
   @Column({ name: 'report_markdown', type: 'text', nullable: true })
   reportMarkdown: string | null;
 
-  @Column({ name: 'remediation_patch', type: 'text', nullable: true })
-  remediationPatch: string | null;
-
-  @Column({ name: 'risk_level', type: 'varchar', length: 16, nullable: true })
-  riskLevel: RiskLevel | null;
-
-  @Column({ name: 'error_message', type: 'text', nullable: true })
-  errorMessage: string | null;
-
-  @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
-  paidAt: Date | null;
-
-  @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
-  completedAt: Date | null;
-
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
-  updatedAt: Date;
+  @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
+  paidAt: Date | null;
 }

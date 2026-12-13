@@ -5,8 +5,8 @@ import { Repository } from 'typeorm';
 import { AiService } from '../integrations/ai.service';
 import { PeyService } from '../integrations/pey.service';
 import { ScannerService } from '../integrations/scanner.service';
-import { AuditType, CreateAuditDto } from './dto/create-audit.dto';
-import { Audit, AuditStatus, ScanFindings } from './entities/audit.entity';
+import { CreateAuditDto, ScanType } from './dto/create-audit.dto';
+import { Audit, AuditStatus, RawHeadersSnapshot } from './entities/audit.entity';
 
 @Injectable()
 export class AuditsService {
@@ -22,19 +22,18 @@ export class AuditsService {
   ) {}
 
   async createAudit(dto: CreateAuditDto): Promise<Audit> {
-    const cleanedTarget = dto.target.trim();
+    const cleanedTarget = dto.targetInput.trim();
 
-    if (dto.type === AuditType.URL) {
-      // Validamos el formato y política anti-SSRF antes de generar un cobro
+    if (dto.scanType === ScanType.URL) {
       this.scannerService.validatePublicUrl(cleanedTarget);
     }
 
     const amountMxn = Number(this.configService.get<string>('AUDIT_PRICE_MXN', '15.00'));
 
     const draft = this.auditRepository.create({
-      type: dto.type,
-      target: cleanedTarget,
-      consentAccepted: dto.consentAccepted,
+      scanType: dto.scanType,
+      targetInput: cleanedTarget,
+      legalConsent: dto.legalConsent,
       status: AuditStatus.PENDING_PAYMENT,
       amountMxn: amountMxn.toFixed(2),
     });
@@ -44,11 +43,11 @@ export class AuditsService {
     const qrResult = await this.peyService.createCodiQr({
       auditId: savedAudit.id,
       amountMxn,
-      concept: `SecPulse AI ${dto.type === AuditType.URL ? 'Web' : 'Code'} Audit`,
+      concept: `SecPulse AI ${dto.scanType === ScanType.URL ? 'Web' : 'Code'} Audit`,
     });
 
-    savedAudit.peyReference = qrResult.reference;
-    savedAudit.qrData = qrResult.qrData;
+    savedAudit.peyChargeId = qrResult.chargeId;
+    savedAudit.qrPayload = qrResult.qrPayload;
 
     return this.auditRepository.save(savedAudit);
   }
@@ -61,10 +60,10 @@ export class AuditsService {
     return audit;
   }
 
-  async findByReferenceOrId(reference?: string, auditId?: string): Promise<Audit | null> {
-    if (reference) {
-      const byRef = await this.auditRepository.findOne({ where: { peyReference: reference } });
-      if (byRef) return byRef;
+  async findByChargeIdOrAuditId(peyChargeId?: string, auditId?: string): Promise<Audit | null> {
+    if (peyChargeId) {
+      const byCharge = await this.auditRepository.findOne({ where: { peyChargeId } });
+      if (byCharge) return byCharge;
     }
     if (auditId) {
       return this.auditRepository.findOne({ where: { id: auditId } });
@@ -80,10 +79,8 @@ export class AuditsService {
 
     audit.status = AuditStatus.PROCESSING;
     audit.paidAt = new Date();
-    audit.errorMessage = null;
     await this.auditRepository.save(audit);
 
-    // Ejecutamos el análisis de manera asíncrona para responder rápido al webhook de Pey
     void this.runSecurityAnalysis(audit.id);
   }
 
@@ -92,33 +89,29 @@ export class AuditsService {
     if (!audit) return;
 
     try {
-      let scanFindings: ScanFindings | null = null;
-      if (audit.type === AuditType.URL) {
+      let rawHeaders: RawHeadersSnapshot | null = null;
+      if (audit.scanType === ScanType.URL) {
         this.logger.log(`Ejecutando inspección pasiva de cabeceras para auditoría ${audit.id}`);
-        scanFindings = await this.scannerService.inspectHeaders(audit.target);
+        rawHeaders = await this.scannerService.inspectHeaders(audit.targetInput);
       }
 
       this.logger.log(`Generando reporte de ciberseguridad con IA para auditoría ${audit.id}`);
-      const analysis = await this.aiService.generateSecurityReport({
-        type: audit.type,
-        target: audit.target,
-        scanFindings,
+      const reportMarkdown = await this.aiService.generateSecurityReport({
+        scanType: audit.scanType,
+        targetInput: audit.targetInput,
+        rawHeaders,
       });
 
-      audit.scanFindings = scanFindings;
-      audit.riskLevel = analysis.riskLevel;
-      audit.reportMarkdown = analysis.reportMarkdown;
-      audit.remediationPatch = analysis.remediationPatch;
+      audit.rawHeaders = rawHeaders;
+      audit.reportMarkdown = reportMarkdown;
       audit.status = AuditStatus.COMPLETED;
-      audit.completedAt = new Date();
-      audit.errorMessage = null;
 
       await this.auditRepository.save(audit);
-      this.logger.log(`Auditoría ${audit.id} completada (riesgo: ${analysis.riskLevel}).`);
+      this.logger.log(`Auditoría ${audit.id} completada.`);
     } catch (error) {
       this.logger.error(`Error procesando auditoría ${audit.id}: ${(error as Error).message}`);
       audit.status = AuditStatus.FAILED;
-      audit.errorMessage = (error as Error).message || 'Error interno durante el análisis de seguridad.';
+      audit.reportMarkdown = `# Error en el análisis\n\nNo fue posible completar la auditoría: ${(error as Error).message}`;
       await this.auditRepository.save(audit);
     }
   }

@@ -9,8 +9,8 @@ export interface CreateCodiQrParams {
 }
 
 export interface CodiQrResult {
-  reference: string;
-  qrData: string;
+  chargeId: string;
+  qrPayload: string;
   isMock: boolean;
 }
 
@@ -25,7 +25,7 @@ export class PeyService {
     const apiKey = this.configService.get<string>('PEY_API_KEY', '').trim();
     const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'true') === 'true';
 
-    const reference = `SP-${params.auditId.slice(0, 8).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+    const chargeId = `chg_${params.auditId.slice(0, 8)}_${randomBytes(4).toString('hex')}`;
 
     if (mockMode || !apiKey) {
       this.logger.warn(
@@ -33,9 +33,9 @@ export class PeyService {
       );
       const mockPayload = JSON.stringify({
         TYP: '19',
-        v: { DEV: 'SECPULSE-SANDBOX', REF: reference },
+        v: { DEV: 'SECPULSE-SANDBOX', CHG: chargeId },
         ic: {
-          IDC: reference,
+          IDC: chargeId,
           SER: 1,
           ENC: params.concept.slice(0, 40),
           AMT: Number(params.amountMxn.toFixed(2)),
@@ -45,8 +45,8 @@ export class PeyService {
       });
 
       return {
-        reference,
-        qrData: mockPayload,
+        chargeId,
+        qrPayload: mockPayload,
         isMock: true,
       };
     }
@@ -62,7 +62,7 @@ export class PeyService {
         body: JSON.stringify({
           amount: Number(params.amountMxn.toFixed(2)),
           currency: 'MXN',
-          reference,
+          reference: chargeId,
           concept: params.concept.slice(0, 40),
           metadata: {
             auditId: params.auditId,
@@ -78,22 +78,23 @@ export class PeyService {
       }
 
       const data = (await response.json()) as Record<string, unknown>;
-      const resolvedReference =
-        (typeof data.reference === 'string' && data.reference) ||
-        (typeof data.folio === 'string' && data.folio) ||
+      const resolvedChargeId =
+        (typeof data.chargeId === 'string' && data.chargeId) ||
+        (typeof data.pey_charge_id === 'string' && data.pey_charge_id) ||
         (typeof data.id === 'string' && data.id) ||
-        reference;
+        (typeof data.reference === 'string' && data.reference) ||
+        chargeId;
 
-      const resolvedQrData =
+      const resolvedQrPayload =
+        (typeof data.qrPayload === 'string' && data.qrPayload) ||
+        (typeof data.qr_payload === 'string' && data.qr_payload) ||
         (typeof data.qrData === 'string' && data.qrData) ||
-        (typeof data.qr_data === 'string' && data.qr_data) ||
         (typeof data.qr === 'string' && data.qr) ||
-        (typeof data.payload === 'string' && data.payload) ||
         JSON.stringify(data);
 
       return {
-        reference: resolvedReference,
-        qrData: resolvedQrData,
+        chargeId: resolvedChargeId,
+        qrPayload: resolvedQrPayload,
         isMock: false,
       };
     } catch (error) {
@@ -109,7 +110,6 @@ export class PeyService {
     const secret = this.configService.get<string>('PEY_WEBHOOK_SECRET', '').trim();
     const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'true') === 'true';
 
-    // En modo sandbox local sin cabecera de firma permitimos pruebas rápidas por curl/UI
     if (mockMode && !signatureHeader) {
       return true;
     }
