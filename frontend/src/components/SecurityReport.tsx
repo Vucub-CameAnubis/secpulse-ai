@@ -1,0 +1,182 @@
+'use client';
+
+import { useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  Check,
+  Copy,
+  RotateCcw,
+  ShieldCheck,
+  ShieldAlert,
+  Terminal,
+  Globe,
+} from 'lucide-react';
+import type { AuditResponse, RiskLevel } from '@/lib/api';
+
+interface SecurityReportProps {
+  audit: AuditResponse;
+  onNewAudit: () => void;
+}
+
+const RISK_STYLES: Record<RiskLevel, { badge: string; label: string }> = {
+  LOW: {
+    badge: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+    label: 'RIESGO BAJO',
+  },
+  MEDIUM: {
+    badge: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+    label: 'RIESGO MEDIO',
+  },
+  HIGH: {
+    badge: 'border-orange-500/40 bg-orange-500/15 text-orange-300',
+    label: 'RIESGO ALTO',
+  },
+  CRITICAL: {
+    badge: 'border-rose-500/50 bg-rose-500/15 text-rose-300',
+    label: 'RIESGO CRÍTICO',
+  },
+};
+
+export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
+  const [copied, setCopied] = useState(false);
+
+  const risk = audit.riskLevel || 'MEDIUM';
+  const riskStyle = RISK_STYLES[risk];
+
+  const handleCopyPatch = async () => {
+    if (!audit.remediationPatch) return;
+    try {
+      await navigator.clipboard.writeText(audit.remediationPatch);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // Fallback para navegadores restringidos
+      const textarea = document.createElement('textarea');
+      textarea.value = audit.remediationPatch;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Encabezado de resumen */}
+      <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 shadow-2xl shadow-black/40">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+              {risk === 'LOW' ? (
+                <ShieldCheck className="h-6 w-6" />
+              ) : (
+                <ShieldAlert className="h-6 w-6 text-amber-400" />
+              )}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold text-white">Reporte de Seguridad Completado</h2>
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wide ${riskStyle.badge}`}
+                >
+                  {riskStyle.label}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                Modalidad: <strong className="text-slate-200">{audit.type === 'URL' ? 'Inspección pasiva URL' : 'Código fuente'}</strong> ·
+                Referencia CoDi: <span className="font-mono text-slate-300">{audit.peyReference}</span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onNewAudit}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Nueva auditoría</span>
+          </button>
+        </div>
+
+        {/* Resumen rápido de cabeceras HTTP si fue auditoría de URL */}
+        {audit.scanFindings && (
+          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 border-t border-slate-800">
+            <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
+              <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                <Globe className="h-3 w-3" /> Puntaje HTTP
+              </span>
+              <p className="mt-1 font-mono text-lg font-bold text-emerald-400">
+                {audit.scanFindings.securityScore}/100
+              </p>
+            </div>
+            <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
+              <span className="text-[11px] text-slate-400">HTTPS</span>
+              <p className="mt-1 font-mono text-sm font-semibold text-white">
+                {audit.scanFindings.httpsEnabled ? 'Activo' : 'No detectado'}
+              </p>
+            </div>
+            <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
+              <span className="text-[11px] text-slate-400">HTTP Status</span>
+              <p className="mt-1 font-mono text-sm font-semibold text-white">
+                {audit.scanFindings.statusCode || 'N/A'} ({audit.scanFindings.responseTimeMs} ms)
+              </p>
+            </div>
+            <div className="rounded-xl bg-cyber-950/80 border border-slate-800/80 p-3">
+              <span className="text-[11px] text-slate-400">Cabeceras faltantes</span>
+              <p className="mt-1 font-mono text-sm font-semibold text-amber-300">
+                {audit.scanFindings.missingHeaders.length}
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Reporte Markdown */}
+      <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 sm:p-8 shadow-2xl shadow-black/40">
+        <div className="markdown-report">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            {audit.reportMarkdown || 'No se generó contenido de reporte.'}
+          </ReactMarkdown>
+        </div>
+      </div>
+
+      {/* Parche de remediación con botón Copiar */}
+      {audit.remediationPatch && (
+        <div className="rounded-2xl border border-emerald-500/30 bg-cyber-900/95 overflow-hidden shadow-2xl shadow-black/40">
+          <div className="flex items-center justify-between gap-4 border-b border-slate-800 bg-cyber-950/90 px-5 py-3.5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+              <Terminal className="h-4 w-4" />
+              <span>Parche defensivo sugerido</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyPatch}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Parche copiado</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copiar parche</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <pre className="overflow-x-auto p-5 font-mono text-xs sm:text-sm text-slate-200 leading-relaxed bg-cyber-950/60">
+            <code>{audit.remediationPatch}</code>
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
