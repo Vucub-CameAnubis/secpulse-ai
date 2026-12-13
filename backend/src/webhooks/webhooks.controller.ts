@@ -7,9 +7,12 @@ import {
   HttpStatus,
   Logger,
   Post,
+  RawBodyRequest,
+  Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Request } from 'express';
 import { Repository } from 'typeorm';
 import { AuditsService } from '../audits/audits.service';
 import { WebhookEvent } from '../audits/entities/webhook-event.entity';
@@ -44,10 +47,11 @@ export class WebhooksController {
   @Post('pey')
   @HttpCode(HttpStatus.OK)
   async handlePeyWebhook(
+    @Req() req: RawBodyRequest<Request>,
     @Body() payload: PeyWebhookPayload,
     @Headers('x-pey-signature') signature?: string,
   ) {
-    const rawBody = JSON.stringify(payload ?? {});
+    const rawBody = req.rawBody ?? JSON.stringify(payload ?? {});
     if (!this.peyService.verifyWebhookSignature(rawBody, signature)) {
       throw new UnauthorizedException('Firma de webhook inválida.');
     }

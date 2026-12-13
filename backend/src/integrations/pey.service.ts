@@ -113,7 +113,7 @@ export class PeyService {
     }
   }
 
-  verifyWebhookSignature(rawPayload: string, signatureHeader?: string): boolean {
+  verifyWebhookSignature(rawPayload: string | Buffer, signatureHeader?: string): boolean {
     const secret = this.configService.get<string>('PEY_WEBHOOK_SECRET', '').trim();
     const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'false') === 'true';
 

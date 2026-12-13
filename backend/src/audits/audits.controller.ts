@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuditsService } from './audits.service';
 import { CreateAuditDto } from './dto/create-audit.dto';
 import { Audit } from './entities/audit.entity';
@@ -8,6 +9,8 @@ export class AuditsController {
   constructor(private readonly auditsService: AuditsService) {}
 
   @Post()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async create(@Body() dto: CreateAuditDto): Promise<Audit> {
     return this.auditsService.createAudit(dto);
   }
