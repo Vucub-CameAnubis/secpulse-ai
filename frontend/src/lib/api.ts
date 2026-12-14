@@ -101,6 +101,18 @@ export async function sendAuditPush(
   return (await response.json()) as AuditResponse;
 }
 
+export async function retryAudit(auditId: string): Promise<AuditResponse> {
+  const response = await fetch(`${API_BASE_URL}/audits/${encodeURIComponent(auditId)}/retry`, {
+    method: 'POST',
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+
+  return (await response.json()) as AuditResponse;
+}
+
 export async function simulatePeyPaymentWebhook(params: {
   auditId: string;
   peyChargeId: string;

@@ -99,6 +99,30 @@ export class AuditsService {
     return this.auditRepository.save(audit);
   }
 
+  async retryFailedAudit(id: string): Promise<Audit> {
+    const audit = await this.getAuditById(id);
+
+    if (!audit.paidAt) {
+      throw new BadRequestException(
+        'No se puede reintentar el análisis porque esta auditoría aún no tiene un pago confirmado.',
+      );
+    }
+
+    if (audit.status !== AuditStatus.FAILED) {
+      throw new BadRequestException(
+        `Solo se pueden reintentar auditorías en estado FAILED (estado actual: ${audit.status}).`,
+      );
+    }
+
+    audit.status = AuditStatus.PROCESSING;
+    const updated = await this.auditRepository.save(audit);
+
+    this.logger.log(`Reintentando análisis sin nuevo cobro para auditoría pagada ${audit.id}.`);
+    void this.runSecurityAnalysis(audit.id);
+
+    return updated;
+  }
+
   async findByAuditIdOrChargeId(auditId?: string, peyChargeId?: string): Promise<Audit | null> {
     const uuidRegex =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

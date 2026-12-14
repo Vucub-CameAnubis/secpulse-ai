@@ -1,7 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Shield, Lock, FileSearch, QrCode, FileCheck2, Loader2 } from 'lucide-react';
+import {
+  Shield,
+  Lock,
+  FileSearch,
+  QrCode,
+  FileCheck2,
+  Loader2,
+  History,
+  Code2,
+  Globe,
+} from 'lucide-react';
 import { AuditForm } from '@/components/AuditForm';
 import { PaymentQrCard } from '@/components/PaymentQrCard';
 import { SecurityReport } from '@/components/SecurityReport';
@@ -10,9 +20,19 @@ import {
   getAudit,
   type AuditResponse,
   type CreateAuditPayload,
+  type ScanType,
 } from '@/lib/api';
 
 type FlowStep = 'INPUT' | 'PAYMENT' | 'REPORT';
+
+interface RecentAuditItem {
+  id: string;
+  scanType: ScanType;
+  createdAt: string;
+}
+
+const RECENT_AUDITS_STORAGE_KEY = 'secpulse_recent_audits';
+const MAX_RECENT_AUDITS = 5;
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -28,15 +48,78 @@ function syncAuditQueryParam(auditId: string | null) {
   window.history.replaceState(null, '', url.toString());
 }
 
+function loadRecentAudits(): RecentAuditItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_AUDITS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RecentAuditItem =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as RecentAuditItem).id === 'string' &&
+          UUID_REGEX.test((item as RecentAuditItem).id) &&
+          ((item as RecentAuditItem).scanType === 'CODE' ||
+            (item as RecentAuditItem).scanType === 'URL') &&
+          typeof (item as RecentAuditItem).createdAt === 'string',
+      )
+      .slice(0, MAX_RECENT_AUDITS);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentAuditToStorage(entry: RecentAuditItem): RecentAuditItem[] {
+  const existing = loadRecentAudits();
+  const next = [entry, ...existing.filter((item) => item.id !== entry.id)].slice(
+    0,
+    MAX_RECENT_AUDITS,
+  );
+  try {
+    window.localStorage.setItem(RECENT_AUDITS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignorar si localStorage no está disponible
+  }
+  return next;
+}
+
+function formatShortDate(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('es-MX', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
 export default function HomePage() {
   const [audit, setAudit] = useState<AuditResponse | null>(null);
+  const [recentAudits, setRecentAudits] = useState<RecentAuditItem[]>([]);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Al montar la página, recuperar automáticamente el estado si existe ?audit=<uuid>
+  const rememberAudit = useCallback((record: AuditResponse) => {
+    const updatedList = saveRecentAuditToStorage({
+      id: record.id,
+      scanType: record.scanType,
+      createdAt: record.createdAt || new Date().toISOString(),
+    });
+    setRecentAudits(updatedList);
+  }, []);
+
+  // Al montar: cargar historial local y recuperar automáticamente ?audit=<uuid> si existe
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    setRecentAudits(loadRecentAudits());
+
     const auditId = new URLSearchParams(window.location.search).get('audit')?.trim();
     if (!auditId) return;
 
@@ -52,6 +135,7 @@ export default function HomePage() {
       .then((restored) => {
         if (!active) return;
         setAudit(restored);
+        rememberAudit(restored);
         setSubmitError(null);
       })
       .catch((err) => {
@@ -69,11 +153,11 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [rememberAudit]);
 
   const currentStep: FlowStep = !audit
     ? 'INPUT'
-    : audit.status === 'COMPLETED'
+    : audit.status === 'COMPLETED' || (audit.status === 'FAILED' && Boolean(audit.paidAt))
       ? 'REPORT'
       : 'PAYMENT';
 
@@ -83,6 +167,7 @@ export default function HomePage() {
     try {
       const created = await createAudit(payload);
       setAudit(created);
+      rememberAudit(created);
       syncAuditQueryParam(created.id);
     } catch (err) {
       setSubmitError(
@@ -91,6 +176,23 @@ export default function HomePage() {
       );
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleOpenRecentAudit = async (auditId: string) => {
+    setIsRestoring(true);
+    setSubmitError(null);
+    try {
+      const restored = await getAudit(auditId);
+      setAudit(restored);
+      rememberAudit(restored);
+      syncAuditQueryParam(restored.id);
+    } catch (err) {
+      setSubmitError(
+        (err as Error).message || 'No se pudo cargar la auditoría seleccionada.',
+      );
+    } finally {
+      setIsRestoring(false);
     }
   };
 
@@ -157,7 +259,7 @@ export default function HomePage() {
       </nav>
 
       {/* Contenido según el estado actual */}
-      <section className="flex-1">
+      <section className="flex-1 space-y-6">
         {isRestoring ? (
           <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-12 text-center shadow-2xl shadow-black/40 flex flex-col items-center gap-3">
             <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
@@ -168,11 +270,43 @@ export default function HomePage() {
         ) : (
           <>
             {currentStep === 'INPUT' && (
-              <AuditForm
-                onSubmit={handleCreateAudit}
-                isSubmitting={isSubmitting}
-                error={submitError}
-              />
+              <>
+                <AuditForm
+                  onSubmit={handleCreateAudit}
+                  isSubmitting={isSubmitting}
+                  error={submitError}
+                />
+
+                {recentAudits.length > 0 && (
+                  <div className="rounded-2xl border border-slate-800/80 bg-cyber-900/60 p-4 sm:p-5 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      <History className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Auditorías recientes</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {recentAudits.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => void handleOpenRecentAudit(item.id)}
+                          className="inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-cyber-950/80 px-3.5 py-1.5 text-xs text-slate-200 hover:border-emerald-500/50 hover:text-emerald-200 transition"
+                        >
+                          {item.scanType === 'URL' ? (
+                            <Globe className="h-3.5 w-3.5 text-cyan-400" />
+                          ) : (
+                            <Code2 className="h-3.5 w-3.5 text-emerald-400" />
+                          )}
+                          <span className="font-semibold">
+                            {item.scanType === 'URL' ? 'URL' : 'Código'}
+                          </span>
+                          <span className="font-mono text-slate-400">{item.id.slice(0, 8)}</span>
+                          <span className="text-slate-500">· {formatShortDate(item.createdAt)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             {currentStep === 'PAYMENT' && audit && (
@@ -184,7 +318,11 @@ export default function HomePage() {
             )}
 
             {currentStep === 'REPORT' && audit && (
-              <SecurityReport audit={audit} onNewAudit={handleReset} />
+              <SecurityReport
+                audit={audit}
+                onNewAudit={handleReset}
+                onRetryStarted={handleStatusUpdate}
+              />
             )}
           </>
         )}

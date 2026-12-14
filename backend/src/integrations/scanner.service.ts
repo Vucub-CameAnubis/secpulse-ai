@@ -184,13 +184,14 @@ export class ScannerService {
   }
 
   private isPrivateIp(host: string): boolean {
-    const ipVersion = isIP(host);
+    const cleanHost = host.replace(/^\[|\]$/g, '');
+    const ipVersion = isIP(cleanHost);
     if (ipVersion === 0) {
       return false;
     }
 
     if (ipVersion === 4) {
-      const parts = host.split('.').map(Number);
+      const parts = cleanHost.split('.').map(Number);
       const [a, b] = parts;
       if (a === 10) return true;
       if (a === 127) return true;
@@ -202,7 +203,7 @@ export class ScannerService {
       return false;
     }
 
-    const normalized = host.toLowerCase();
+    const normalized = cleanHost.toLowerCase();
     return (
       normalized === '::1' ||
       normalized === '::' ||

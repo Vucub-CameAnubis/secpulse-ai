@@ -25,6 +25,13 @@ export class AuditsController {
     return this.auditsService.sendPushNotification(id, dto);
   }
 
+  @Post(':id/retry')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async retry(@Param('id', new ParseUUIDPipe()) id: string): Promise<Audit> {
+    return this.auditsService.retryFailedAudit(id);
+  }
+
   @Get(':id')
   async findOne(@Param('id', new ParseUUIDPipe()) id: string): Promise<Audit> {
     return this.auditsService.getAuditById(id);
