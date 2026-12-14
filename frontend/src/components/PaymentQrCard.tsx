@@ -11,8 +11,6 @@ import {
   Sparkles,
   ArrowLeft,
   Smartphone,
-  Copy,
-  Check,
   Send,
 } from 'lucide-react';
 import {
@@ -46,10 +44,6 @@ function normalizeCodiPayload(rawPayload: string | null): string {
   return trimmed;
 }
 
-function isDirectPaymentLink(value: string): boolean {
-  return /^(https?:\/\/|codi:\/\/)/i.test(value.trim());
-}
-
 function formatMaskedMxPhone(phone: string): string {
   const digits = phone.replace(/\D/g, '');
   if (digits.length < 4) return `+52 ${phone}`;
@@ -63,7 +57,6 @@ export function PaymentQrCard({
 }: PaymentQrCardProps) {
   const [pollError, setPollError] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
-  const [copiedCodi, setCopiedCodi] = useState(false);
 
   const [phoneInput, setPhoneInput] = useState(audit.phoneNumber || '');
   const [sendingPush, setSendingPush] = useState(false);
@@ -73,7 +66,6 @@ export function PaymentQrCard({
     () => normalizeCodiPayload(audit.qrPayload) || audit.peyChargeId || audit.id,
     [audit.qrPayload, audit.peyChargeId, audit.id],
   );
-  const hasPaymentUrl = useMemo(() => isDirectPaymentLink(codiPayload), [codiPayload]);
 
   useEffect(() => {
     if (audit.status === 'COMPLETED' || audit.status === 'FAILED') {
@@ -124,29 +116,6 @@ export function PaymentQrCard({
     }
   };
 
-  const handleCopyCodi = async () => {
-    if (!codiPayload) return;
-
-    if (hasPaymentUrl) {
-      window.open(codiPayload, '_blank', 'noopener,noreferrer');
-    }
-
-    try {
-      await navigator.clipboard.writeText(codiPayload);
-      setCopiedCodi(true);
-      setTimeout(() => setCopiedCodi(false), 3000);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = codiPayload;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      setCopiedCodi(true);
-      setTimeout(() => setCopiedCodi(false), 3000);
-    }
-  };
-
   const handleSimulatePayment = async () => {
     if (!audit.peyChargeId || simulating) return;
     setSimulating(true);
@@ -183,7 +152,7 @@ export function PaymentQrCard({
                 : 'Paga con CoDi para iniciar tu auditoría'}
             </h2>
             <p className="text-xs text-slate-400">
-              Cargo Pey:{' '}
+              Referencia:{' '}
               <span className="font-mono text-slate-200">{audit.peyChargeId || audit.id}</span>
             </p>
           </div>
@@ -232,11 +201,12 @@ export function PaymentQrCard({
             </div>
 
             <p className="text-sm text-slate-300 max-w-md">
-              Escanea este QR desde tu app bancaria en México (<strong className="text-white">CoDi → Pagar</strong>),
-              o solicita una notificación push directo a tu celular:
+              Escanea este QR desde tu app bancaria en México (
+              <strong className="text-white">CoDi → Pagar</strong>), o solicita una notificación
+              push directo a tu celular:
             </p>
 
-            {/* Sección compacta de Notificación Push CoDi + Copiar código CoDi */}
+            {/* Sección compacta de Notificación Push CoDi */}
             <div className="w-full max-w-md rounded-xl border border-slate-800 bg-cyber-950/80 p-4 text-left space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-300">
@@ -305,34 +275,12 @@ export function PaymentQrCard({
                   {pushError}
                 </p>
               )}
-
-              <div className="pt-2 border-t border-slate-800/80">
-                <button
-                  type="button"
-                  onClick={handleCopyCodi}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700/80 bg-slate-900/70 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/40 hover:bg-slate-800/80 hover:text-white transition"
-                >
-                  {copiedCodi ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      <span className="text-emerald-300">
-                        Código CoDi copiado — pégalo en tu app bancaria
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Copiar código CoDi</span>
-                    </>
-                  )}
-                </button>
-              </div>
             </div>
 
-            {/* Indicador de espera / polling */}
+            {/* Indicador en vivo de espera */}
             <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-cyber-950 px-3.5 py-1.5 text-xs text-slate-400">
               <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-              <span>Verificando confirmación de pago automáticamente cada 2s...</span>
+              <span>Esperando confirmación del pago...</span>
             </div>
 
             {DEMO_MODE && audit.peyChargeId && (
