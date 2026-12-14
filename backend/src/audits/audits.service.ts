@@ -34,6 +34,7 @@ export class AuditsService {
       scanType: dto.scanType,
       targetInput: cleanedTarget,
       legalConsent: dto.legalConsent,
+      phoneNumber: dto.phoneNumber ?? null,
       status: AuditStatus.PENDING,
       amountMxn: amountMxn.toFixed(2),
     });
@@ -41,14 +42,15 @@ export class AuditsService {
     const savedAudit = await this.auditRepository.save(draft);
 
     try {
-      const qrResult = await this.peyService.createCodiQr({
+      const chargeResult = await this.peyService.createCodiCharge({
         auditId: savedAudit.id,
         amountMxn,
         concept: `SecPulse AI ${dto.scanType === ScanType.URL ? 'Web' : 'Code'} Audit`,
+        phoneNumber: dto.phoneNumber,
       });
 
-      savedAudit.peyChargeId = qrResult.chargeId;
-      savedAudit.qrPayload = qrResult.qrPayload;
+      savedAudit.peyChargeId = chargeResult.chargeId;
+      savedAudit.qrPayload = chargeResult.qrPayload;
 
       return await this.auditRepository.save(savedAudit);
     } catch (error) {

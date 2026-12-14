@@ -37,6 +37,9 @@ export class Audit {
   @Column({ name: 'legal_consent', type: 'boolean', default: false })
   legalConsent: boolean;
 
+  @Column({ name: 'phone_number', type: 'varchar', length: 15, nullable: true })
+  phoneNumber: string | null;
+
   @Column({ name: 'amount_mxn', type: 'numeric', precision: 10, scale: 2, default: '15.00' })
   amountMxn: string;
 

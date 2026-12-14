@@ -21,6 +21,7 @@ export interface AuditResponse {
   scanType: ScanType;
   targetInput: string;
   legalConsent: boolean;
+  phoneNumber: string | null;
   amountMxn: string;
   peyChargeId: string | null;
   qrPayload: string | null;
@@ -35,6 +36,7 @@ export interface CreateAuditPayload {
   scanType: ScanType;
   targetInput: string;
   legalConsent: boolean;
+  phoneNumber?: string;
 }
 
 const API_BASE_URL =

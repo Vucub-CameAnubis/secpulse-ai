@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS audits (
     scan_type VARCHAR(16) NOT NULL CHECK (scan_type IN ('CODE', 'URL')),
     target_input TEXT NOT NULL,
     legal_consent BOOLEAN NOT NULL DEFAULT FALSE,
+    phone_number VARCHAR(15),
     amount_mxn NUMERIC(10, 2) NOT NULL DEFAULT 15.00,
     pey_charge_id VARCHAR(128) UNIQUE,
     qr_payload TEXT,

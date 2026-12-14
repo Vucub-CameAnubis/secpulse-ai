@@ -2,16 +2,18 @@ import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
-export interface CreateCodiQrParams {
+export interface CreateCodiChargeParams {
   auditId: string;
   amountMxn: number;
   concept: string;
+  phoneNumber?: string;
 }
 
-export interface CodiQrResult {
+export interface CodiChargeResult {
   chargeId: string;
   qrPayload: string;
   isMock: boolean;
+  mode: 'QR' | 'PUSH';
 }
 
 @Injectable()
@@ -20,18 +22,29 @@ export class PeyService {
 
   constructor(private readonly configService: ConfigService) {}
 
-  async createCodiQr(params: CreateCodiQrParams): Promise<CodiQrResult> {
-    const apiUrl = this.configService.get<string>('PEY_API_URL', 'https://api.pey.mx/codi/qr');
+  async createCodiCharge(params: CreateCodiChargeParams): Promise<CodiChargeResult> {
+    const qrApiUrl = this.configService.get<string>('PEY_API_URL', 'https://api.pey.mx/codi/qr');
+    const explicitPushUrl = this.configService.get<string>('PEY_PUSH_API_URL', '').trim();
+    const pushApiUrl = explicitPushUrl || this.derivePushUrl(qrApiUrl);
     const apiKey = this.configService.get<string>('PEY_API_KEY', '').trim();
     const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'false') === 'true';
 
+    const isPush = Boolean(params.phoneNumber);
+    const targetUrl = isPush ? pushApiUrl : qrApiUrl;
     const fallbackChargeId = `chg_${params.auditId.slice(0, 8)}_${randomBytes(4).toString('hex')}`;
+    const numRef = String(Math.floor(100000 + Math.random() * 900000));
 
     if (mockMode) {
-      this.logger.warn('Generando QR CoDi en modo sandbox local (PEY_MOCK_MODE=true).');
+      this.logger.warn(
+        `Generando cobro CoDi (${isPush ? 'PUSH' : 'QR'}) en modo sandbox local (PEY_MOCK_MODE=true).`,
+      );
       const mockPayload = JSON.stringify({
-        TYP: '19',
-        v: { DEV: 'SECPULSE-SANDBOX', CHG: fallbackChargeId },
+        TYP: isPush ? '19' : '20',
+        v: {
+          DEV: 'SECPULSE-SANDBOX',
+          CHG: fallbackChargeId,
+          ...(isPush ? { TEL: params.phoneNumber } : {}),
+        },
         ic: {
           IDC: fallbackChargeId,
           SER: 1,
@@ -46,6 +59,7 @@ export class PeyService {
         chargeId: fallbackChargeId,
         qrPayload: mockPayload,
         isMock: true,
+        mode: isPush ? 'PUSH' : 'QR',
       };
     }
 
@@ -56,15 +70,22 @@ export class PeyService {
       );
     }
 
-    try {
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'X-API-Key': apiKey,
-        },
-        body: JSON.stringify({
+    const requestBody: Record<string, unknown> = isPush
+      ? {
+          amount: Number(params.amountMxn.toFixed(2)),
+          currency: 'MXN',
+          concept: params.concept.slice(0, 40),
+          phone_number: params.phoneNumber,
+          phoneNumber: params.phoneNumber,
+          phone: params.phoneNumber,
+          reference: fallbackChargeId,
+          numRef,
+          expiration: 600,
+          metadata: {
+            auditId: params.auditId,
+          },
+        }
+      : {
           amount: Number(params.amountMxn.toFixed(2)),
           currency: 'MXN',
           reference: fallbackChargeId,
@@ -72,26 +93,45 @@ export class PeyService {
           metadata: {
             auditId: params.auditId,
           },
-        }),
+        };
+
+    try {
+      const response = await fetch(targetUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'X-API-Key': apiKey,
+        },
+        body: JSON.stringify(requestBody),
         signal: AbortSignal.timeout(10_000),
       });
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => 'Sin detalle');
-        this.logger.error(`Error de Pey API (${response.status}): ${errorText}`);
-        throw new ServiceUnavailableException('No fue posible generar el código QR CoDi en Pey.');
+        this.logger.error(`Error de Pey API (${targetUrl}, HTTP ${response.status}): ${errorText}`);
+        throw new ServiceUnavailableException(
+          isPush
+            ? 'No fue posible enviar la notificación push CoDi en Pey. Verifica que el celular tenga CoDi activo o intenta solo con QR.'
+            : 'No fue posible generar el código QR CoDi en Pey.',
+        );
       }
 
       const data = (await response.json()) as Record<string, unknown>;
       const resolvedChargeId =
+        (typeof data.id === 'string' && data.id) ||
+        (typeof data.transactionId === 'string' && data.transactionId) ||
         (typeof data.pey_charge_id === 'string' && data.pey_charge_id) ||
         (typeof data.charge_id === 'string' && data.charge_id) ||
         (typeof data.chargeId === 'string' && data.chargeId) ||
-        (typeof data.id === 'string' && data.id) ||
         (typeof data.reference === 'string' && data.reference) ||
         fallbackChargeId;
 
       const resolvedQrPayload =
+        (typeof data.qrString === 'string' && data.qrString) ||
+        (typeof data.payment_url === 'string' && data.payment_url) ||
+        (typeof data.paymentUrl === 'string' && data.paymentUrl) ||
+        (typeof data.url === 'string' && data.url) ||
         (typeof data.qr_payload === 'string' && data.qr_payload) ||
         (typeof data.qrPayload === 'string' && data.qrPayload) ||
         (typeof data.qr_code === 'string' && data.qr_code) ||
@@ -103,14 +143,20 @@ export class PeyService {
         chargeId: resolvedChargeId,
         qrPayload: resolvedQrPayload,
         isMock: false,
+        mode: isPush ? 'PUSH' : 'QR',
       };
     } catch (error) {
       if (error instanceof ServiceUnavailableException) {
         throw error;
       }
-      this.logger.error(`Fallo de conexión con Pey API (${apiUrl}): ${(error as Error).message}`);
+      this.logger.error(`Fallo de conexión con Pey API (${targetUrl}): ${(error as Error).message}`);
       throw new ServiceUnavailableException('Servicio de cobros CoDi temporalmente no disponible.');
     }
+  }
+
+  /** Alias de compatibilidad hacia atrás */
+  async createCodiQr(params: CreateCodiChargeParams): Promise<CodiChargeResult> {
+    return this.createCodiCharge(params);
   }
 
   verifyWebhookSignature(rawPayload: string | Buffer, signatureHeader?: string): boolean {
@@ -133,5 +179,19 @@ export class PeyService {
     }
 
     return timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(provided, 'utf8'));
+  }
+
+  private derivePushUrl(qrApiUrl: string): string {
+    try {
+      const parsed = new URL(qrApiUrl);
+      // Documentación oficial de Pey: POST https://api.pey.mx/codi/pn (Push Notification)
+      parsed.pathname = parsed.pathname.replace(/\/codi\/qr\/?$/i, '/codi/pn');
+      if (!parsed.pathname.endsWith('/codi/pn')) {
+        parsed.pathname = '/codi/pn';
+      }
+      return parsed.toString();
+    } catch {
+      return 'https://api.pey.mx/codi/pn';
+    }
   }
 }

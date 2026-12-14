@@ -22,6 +22,7 @@ interface PeyWebhookPayload {
   eventId?: string;
   event_id?: string;
   id?: string;
+  transactionId?: string;
   type?: string;
   eventType?: string;
   event_type?: string;
@@ -31,15 +32,26 @@ interface PeyWebhookPayload {
   reference?: string;
   auditId?: string;
   status?: string;
+  datePaid?: number | string;
+  metadata?: {
+    auditId?: string;
+    externalMetadata?: { auditId?: string; [key: string]: unknown };
+    [key: string]: unknown;
+  };
   data?: {
     id?: string;
+    transactionId?: string;
     pey_charge_id?: string;
     charge_id?: string;
     chargeId?: string;
     reference?: string;
     status?: string;
     auditId?: string;
-    metadata?: { auditId?: string };
+    metadata?: {
+      auditId?: string;
+      externalMetadata?: { auditId?: string; [key: string]: unknown };
+      [key: string]: unknown;
+    };
     [key: string]: unknown;
   };
   [key: string]: unknown;
@@ -75,17 +87,24 @@ export class WebhooksController {
       payload.peyChargeId ||
       payload.pey_charge_id ||
       payload.chargeId ||
+      payload.transactionId ||
       payload.reference ||
       nestedData?.pey_charge_id ||
       nestedData?.charge_id ||
       nestedData?.chargeId ||
+      nestedData?.transactionId ||
       nestedData?.id ||
       nestedData?.reference;
 
     const auditId =
       (typeof payload.auditId === 'string' && payload.auditId) ||
+      (typeof payload.metadata?.auditId === 'string' && payload.metadata.auditId) ||
+      (typeof payload.metadata?.externalMetadata?.auditId === 'string' &&
+        payload.metadata.externalMetadata.auditId) ||
       (typeof nestedData?.auditId === 'string' && nestedData.auditId) ||
       (typeof nestedData?.metadata?.auditId === 'string' && nestedData.metadata.auditId) ||
+      (typeof nestedData?.metadata?.externalMetadata?.auditId === 'string' &&
+        nestedData.metadata.externalMetadata.auditId) ||
       undefined;
 
     const eventType =
@@ -149,14 +168,23 @@ export class WebhooksController {
       };
     }
 
-    const normalizedStatus = String(payload.status ?? nestedData?.status ?? 'PAID').toUpperCase();
+    const rawStatus = payload.status ?? nestedData?.status;
+    const normalizedStatus = rawStatus ? String(rawStatus).toUpperCase() : '';
+    const lowerEvent = eventType.toLowerCase();
+
+    // Acepta eventos de QR (codi.qr.payment_received), Push (codi.pn.payment_received / codi.push.payment_received)
+    // o cualquier evento con status PAID / COMPLETED / APPROVED o datePaid presente.
     const isPaidEvent =
       normalizedStatus === 'PAID' ||
       normalizedStatus === 'COMPLETED' ||
       normalizedStatus === 'APPROVED' ||
-      eventType.toLowerCase().includes('completed') ||
-      eventType.toLowerCase().includes('paid') ||
-      eventType.toLowerCase().includes('payment_received');
+      lowerEvent === 'codi.qr.payment_received' ||
+      lowerEvent === 'codi.pn.payment_received' ||
+      lowerEvent === 'codi.push.payment_received' ||
+      lowerEvent.includes('payment_received') ||
+      lowerEvent.includes('completed') ||
+      lowerEvent.includes('paid') ||
+      Boolean(payload.datePaid);
 
     if (isPaidEvent) {
       await this.auditsService.markPaidAndScheduleAnalysis(audit);

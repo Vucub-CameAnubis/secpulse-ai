@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Loader2,
@@ -10,6 +10,10 @@ import {
   AlertTriangle,
   Sparkles,
   ArrowLeft,
+  Smartphone,
+  Copy,
+  Check,
+  ExternalLink,
 } from 'lucide-react';
 import {
   getAudit,
@@ -25,6 +29,32 @@ interface PaymentQrCardProps {
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE !== 'false';
 
+function normalizeCodiPayload(rawPayload: string | null): string {
+  if (!rawPayload) return '';
+  const trimmed = rawPayload.trim();
+  if (trimmed.startsWith('{') && trimmed.includes('"qrString"')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { qrString?: unknown };
+      if (typeof parsed.qrString === 'string' && parsed.qrString.trim().length > 0) {
+        return parsed.qrString.trim();
+      }
+    } catch {
+      // mantener valor original
+    }
+  }
+  return trimmed;
+}
+
+function isDirectPaymentLink(value: string): boolean {
+  return /^(https?:\/\/|codi:\/\/)/i.test(value.trim());
+}
+
+function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return phone;
+  return `••••••${digits.slice(-4)}`;
+}
+
 export function PaymentQrCard({
   audit,
   onStatusUpdate,
@@ -32,6 +62,13 @@ export function PaymentQrCard({
 }: PaymentQrCardProps) {
   const [pollError, setPollError] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
+  const [copiedCodi, setCopiedCodi] = useState(false);
+
+  const codiPayload = useMemo(
+    () => normalizeCodiPayload(audit.qrPayload) || audit.peyChargeId || audit.id,
+    [audit.qrPayload, audit.peyChargeId, audit.id],
+  );
+  const hasPaymentUrl = useMemo(() => isDirectPaymentLink(codiPayload), [codiPayload]);
 
   useEffect(() => {
     if (audit.status === 'COMPLETED' || audit.status === 'FAILED') {
@@ -62,6 +99,29 @@ export function PaymentQrCard({
     };
   }, [audit.id, audit.status, onStatusUpdate]);
 
+  const handlePayOrCopyCodi = async () => {
+    if (!codiPayload) return;
+
+    if (hasPaymentUrl) {
+      window.open(codiPayload, '_blank', 'noopener,noreferrer');
+    }
+
+    try {
+      await navigator.clipboard.writeText(codiPayload);
+      setCopiedCodi(true);
+      setTimeout(() => setCopiedCodi(false), 3000);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = codiPayload;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopiedCodi(true);
+      setTimeout(() => setCopiedCodi(false), 3000);
+    }
+  };
+
   const handleSimulatePayment = async () => {
     if (!audit.peyChargeId || simulating) return;
     setSimulating(true);
@@ -82,22 +142,26 @@ export function PaymentQrCard({
 
   const isProcessing = audit.status === 'PROCESSING';
   const isFailed = audit.status === 'FAILED';
+  const hasPushPhone = Boolean(audit.phoneNumber);
 
   return (
     <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 sm:p-8 shadow-2xl shadow-black/40">
       <div className="flex items-center justify-between gap-4 pb-5 border-b border-slate-800">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-            <QrCode className="h-5 w-5" />
+            {hasPushPhone ? <Smartphone className="h-5 w-5" /> : <QrCode className="h-5 w-5" />}
           </div>
           <div>
             <h2 className="text-lg font-semibold text-white">
               {isProcessing
                 ? 'Pago confirmado — Analizando seguridad'
-                : 'Escanea tu código QR CoDi'}
+                : hasPushPhone
+                  ? 'Aprueba tu Notificación Push CoDi'
+                  : 'Escanea tu código QR CoDi'}
             </h2>
             <p className="text-xs text-slate-400">
-              Cargo Pey: <span className="font-mono text-slate-200">{audit.peyChargeId || audit.id}</span>
+              Cargo Pey:{' '}
+              <span className="font-mono text-slate-200">{audit.peyChargeId || audit.id}</span>
             </p>
           </div>
         </div>
@@ -140,18 +204,50 @@ export function PaymentQrCard({
         ) : (
           <>
             <div className="rounded-2xl bg-white p-4 shadow-xl shadow-emerald-500/10">
-              <QRCodeSVG
-                value={audit.qrPayload || audit.peyChargeId || audit.id}
-                size={220}
-                level="M"
-                includeMargin={false}
-              />
+              <QRCodeSVG value={codiPayload} size={220} level="M" includeMargin={false} />
             </div>
 
-            <div className="space-y-2 max-w-md">
+            {hasPushPhone && audit.phoneNumber && (
+              <div className="w-full max-w-md flex items-start gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-left">
+                <Smartphone className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+                <p className="text-xs text-emerald-100 leading-relaxed">
+                  <strong className="text-emerald-300">Notificación push CoDi enviada</strong> al
+                  celular <span className="font-mono">{maskPhone(audit.phoneNumber)}</span>. Ábrela
+                  en tu app bancaria para aprobar el cobro con un toque.
+                </p>
+              </div>
+            )}
+
+            <div className="w-full max-w-md space-y-3">
+              <button
+                type="button"
+                onClick={handlePayOrCopyCodi}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-200 hover:bg-emerald-500/25 hover:text-white transition"
+              >
+                {copiedCodi ? (
+                  <>
+                    <Check className="h-4 w-4 text-emerald-400" />
+                    <span>Código CoDi copiado — pégalo en tu app bancaria</span>
+                  </>
+                ) : hasPaymentUrl ? (
+                  <>
+                    <ExternalLink className="h-4 w-4" />
+                    <span>Pagar desde este dispositivo / Copiar código CoDi</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" />
+                    <span>Pagar desde este dispositivo / Copiar código CoDi</span>
+                  </>
+                )}
+              </button>
+
               <p className="text-sm text-slate-300">
-                Abre tu app bancaria en México, selecciona <strong className="text-white">CoDi → Pagar</strong> y escanea este código.
+                {hasPushPhone
+                  ? 'Si prefieres, también puedes escanear el código QR o copiar el código CoDi.'
+                  : 'Abre tu app bancaria en México, selecciona CoDi → Pagar y escanea este código.'}
               </p>
+
               <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-cyber-950 px-3.5 py-1.5 text-xs text-slate-400">
                 <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-400" />
                 <span>Verificando confirmación de pago automáticamente cada 2s...</span>
@@ -162,7 +258,8 @@ export function PaymentQrCard({
               <div className="w-full max-w-md rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-2.5">
                 <p className="text-xs text-cyan-200">
                   <strong>Modo Sandbox / Desarrollo activo:</strong> puedes simular la notificación
-                  del webhook <code className="font-mono">POST /api/webhooks/pey</code> sin realizar un pago bancario real.
+                  del webhook <code className="font-mono">POST /api/webhooks/pey</code> sin realizar
+                  un pago bancario real.
                 </p>
                 <button
                   type="button"

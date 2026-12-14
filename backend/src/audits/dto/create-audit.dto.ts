@@ -1,4 +1,14 @@
-import { Equals, IsBoolean, IsEnum, IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import {
+  Equals,
+  IsBoolean,
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 export enum ScanType {
   CODE = 'CODE',
@@ -19,4 +29,16 @@ export class CreateAuditDto {
     message: 'Debes aceptar el aviso legal y confirmar que cuentas con autorización para auditar este activo.',
   })
   legalConsent: boolean;
+
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const digits = value.replace(/\s+/g, '').trim();
+    return digits.length === 0 ? undefined : digits;
+  })
+  @IsString({ message: 'phoneNumber debe ser una cadena numérica de 10 dígitos.' })
+  @Matches(/^\d{10}$/, {
+    message: 'El teléfono celular para Notificación Push CoDi debe tener exactamente 10 dígitos numéricos.',
+  })
+  phoneNumber?: string;
 }
