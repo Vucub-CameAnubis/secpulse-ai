@@ -42,3 +42,12 @@ export class CreateAuditDto {
   })
   phoneNumber?: string;
 }
+
+export class SendPushDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\D/g, '').trim() : value))
+  @IsString({ message: 'phoneNumber debe ser una cadena numérica de 10 dígitos.' })
+  @Matches(/^\d{10}$/, {
+    message: 'Ingresa un número celular válido de exactamente 10 dígitos numéricos.',
+  })
+  phoneNumber: string;
+}

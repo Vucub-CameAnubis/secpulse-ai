@@ -1,11 +1,11 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AiService } from '../integrations/ai.service';
 import { PeyService } from '../integrations/pey.service';
 import { ScannerService } from '../integrations/scanner.service';
-import { CreateAuditDto, ScanType } from './dto/create-audit.dto';
+import { CreateAuditDto, ScanType, SendPushDto } from './dto/create-audit.dto';
 import { Audit, AuditStatus, RawHeadersSnapshot } from './entities/audit.entity';
 
 @Injectable()
@@ -66,6 +66,37 @@ export class AuditsService {
       throw new NotFoundException(`No se encontró la auditoría con id ${id}.`);
     }
     return audit;
+  }
+
+  async sendPushNotification(id: string, dto: SendPushDto): Promise<Audit> {
+    const audit = await this.getAuditById(id);
+
+    if (audit.status !== AuditStatus.PENDING) {
+      throw new BadRequestException(
+        `No se puede enviar notificación push porque la auditoría ya está en estado ${audit.status}.`,
+      );
+    }
+
+    const amountMxn = Number(audit.amountMxn);
+    const chargeResult = await this.peyService.createCodiCharge({
+      auditId: audit.id,
+      amountMxn,
+      concept: `SecPulse AI ${audit.scanType === ScanType.URL ? 'Web' : 'Code'} Audit`,
+      phoneNumber: dto.phoneNumber,
+    });
+
+    audit.phoneNumber = dto.phoneNumber;
+    audit.peyChargeId = chargeResult.chargeId;
+
+    // Conserva el QR escaneable previo si /codi/pn solo devolvió metadatos sin qrString/URL
+    const hasUsableQrOrLink =
+      chargeResult.qrPayload.includes('"TYP":') ||
+      /^(https?:\/\/|codi:\/\/)/i.test(chargeResult.qrPayload.trim());
+    if (hasUsableQrOrLink || !audit.qrPayload) {
+      audit.qrPayload = chargeResult.qrPayload;
+    }
+
+    return this.auditRepository.save(audit);
   }
 
   async findByAuditIdOrChargeId(auditId?: string, peyChargeId?: string): Promise<Audit | null> {

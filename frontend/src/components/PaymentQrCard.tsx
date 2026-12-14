@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Loader2,
@@ -13,10 +13,11 @@ import {
   Smartphone,
   Copy,
   Check,
-  ExternalLink,
+  Send,
 } from 'lucide-react';
 import {
   getAudit,
+  sendAuditPush,
   simulatePeyPaymentWebhook,
   type AuditResponse,
 } from '@/lib/api';
@@ -49,10 +50,10 @@ function isDirectPaymentLink(value: string): boolean {
   return /^(https?:\/\/|codi:\/\/)/i.test(value.trim());
 }
 
-function maskPhone(phone: string): string {
+function formatMaskedMxPhone(phone: string): string {
   const digits = phone.replace(/\D/g, '');
-  if (digits.length < 4) return phone;
-  return `••••••${digits.slice(-4)}`;
+  if (digits.length < 4) return `+52 ${phone}`;
+  return `+52 •••• ${digits.slice(-4)}`;
 }
 
 export function PaymentQrCard({
@@ -63,6 +64,10 @@ export function PaymentQrCard({
   const [pollError, setPollError] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
   const [copiedCodi, setCopiedCodi] = useState(false);
+
+  const [phoneInput, setPhoneInput] = useState(audit.phoneNumber || '');
+  const [sendingPush, setSendingPush] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
 
   const codiPayload = useMemo(
     () => normalizeCodiPayload(audit.qrPayload) || audit.peyChargeId || audit.id,
@@ -99,7 +104,27 @@ export function PaymentQrCard({
     };
   }, [audit.id, audit.status, onStatusUpdate]);
 
-  const handlePayOrCopyCodi = async () => {
+  const handleSendPush = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const digits = phoneInput.replace(/\D/g, '');
+    if (digits.length !== 10 || sendingPush) {
+      setPushError('Ingresa un número celular válido de 10 dígitos.');
+      return;
+    }
+
+    setSendingPush(true);
+    setPushError(null);
+    try {
+      const updated = await sendAuditPush(audit.id, digits);
+      onStatusUpdate(updated);
+    } catch (err) {
+      setPushError((err as Error).message || 'No se pudo enviar la notificación push CoDi.');
+    } finally {
+      setSendingPush(false);
+    }
+  };
+
+  const handleCopyCodi = async () => {
     if (!codiPayload) return;
 
     if (hasPaymentUrl) {
@@ -142,22 +167,20 @@ export function PaymentQrCard({
 
   const isProcessing = audit.status === 'PROCESSING';
   const isFailed = audit.status === 'FAILED';
-  const hasPushPhone = Boolean(audit.phoneNumber);
+  const phoneReady = /^\d{10}$/.test(phoneInput);
 
   return (
     <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 sm:p-8 shadow-2xl shadow-black/40">
       <div className="flex items-center justify-between gap-4 pb-5 border-b border-slate-800">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-            {hasPushPhone ? <Smartphone className="h-5 w-5" /> : <QrCode className="h-5 w-5" />}
+            <QrCode className="h-5 w-5" />
           </div>
           <div>
             <h2 className="text-lg font-semibold text-white">
               {isProcessing
                 ? 'Pago confirmado — Analizando seguridad'
-                : hasPushPhone
-                  ? 'Aprueba tu Notificación Push CoDi'
-                  : 'Escanea tu código QR CoDi'}
+                : 'Paga con CoDi para iniciar tu auditoría'}
             </h2>
             <p className="text-xs text-slate-400">
               Cargo Pey:{' '}
@@ -203,55 +226,113 @@ export function PaymentQrCard({
           </div>
         ) : (
           <>
+            {/* Código QR CoDi */}
             <div className="rounded-2xl bg-white p-4 shadow-xl shadow-emerald-500/10">
               <QRCodeSVG value={codiPayload} size={220} level="M" includeMargin={false} />
             </div>
 
-            {hasPushPhone && audit.phoneNumber && (
-              <div className="w-full max-w-md flex items-start gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-left">
-                <Smartphone className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
-                <p className="text-xs text-emerald-100 leading-relaxed">
-                  <strong className="text-emerald-300">Notificación push CoDi enviada</strong> al
-                  celular <span className="font-mono">{maskPhone(audit.phoneNumber)}</span>. Ábrela
-                  en tu app bancaria para aprobar el cobro con un toque.
-                </p>
-              </div>
-            )}
+            <p className="text-sm text-slate-300 max-w-md">
+              Escanea este QR desde tu app bancaria en México (<strong className="text-white">CoDi → Pagar</strong>),
+              o solicita una notificación push directo a tu celular:
+            </p>
 
-            <div className="w-full max-w-md space-y-3">
-              <button
-                type="button"
-                onClick={handlePayOrCopyCodi}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-200 hover:bg-emerald-500/25 hover:text-white transition"
-              >
-                {copiedCodi ? (
-                  <>
-                    <Check className="h-4 w-4 text-emerald-400" />
-                    <span>Código CoDi copiado — pégalo en tu app bancaria</span>
-                  </>
-                ) : hasPaymentUrl ? (
-                  <>
-                    <ExternalLink className="h-4 w-4" />
-                    <span>Pagar desde este dispositivo / Copiar código CoDi</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4" />
-                    <span>Pagar desde este dispositivo / Copiar código CoDi</span>
-                  </>
+            {/* Sección compacta de Notificación Push CoDi + Copiar código CoDi */}
+            <div className="w-full max-w-md rounded-xl border border-slate-800 bg-cyber-950/80 p-4 text-left space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                  <Smartphone className="h-3.5 w-3.5" />
+                  Notificación Push CoDi
+                </span>
+                {phoneInput.length > 0 && (
+                  <span
+                    className={`font-mono text-[11px] ${
+                      phoneReady ? 'text-emerald-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {phoneInput.length}/10
+                  </span>
                 )}
-              </button>
-
-              <p className="text-sm text-slate-300">
-                {hasPushPhone
-                  ? 'Si prefieres, también puedes escanear el código QR o copiar el código CoDi.'
-                  : 'Abre tu app bancaria en México, selecciona CoDi → Pagar y escanea este código.'}
-              </p>
-
-              <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-cyber-950 px-3.5 py-1.5 text-xs text-slate-400">
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-                <span>Verificando confirmación de pago automáticamente cada 2s...</span>
               </div>
+
+              <form onSubmit={handleSendPush} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  maxLength={10}
+                  value={phoneInput}
+                  onChange={(e) => {
+                    setPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 10));
+                    if (pushError) setPushError(null);
+                  }}
+                  placeholder="Celular a 10 dígitos (ej. 5512345678)"
+                  className="flex-1 rounded-lg border border-slate-800 bg-cyber-900 px-3 py-2 font-mono text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/70 focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
+                />
+                <button
+                  type="submit"
+                  disabled={!phoneReady || sendingPush}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                >
+                  {sendingPush ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Enviando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Enviar Push a mi banco</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {audit.phoneNumber && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-100">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+                  <span>
+                    Notificación push enviada al{' '}
+                    <strong className="font-mono text-emerald-300">
+                      {formatMaskedMxPhone(audit.phoneNumber)}
+                    </strong>{' '}
+                    — Autoriza en tu app bancaria.
+                  </span>
+                </div>
+              )}
+
+              {pushError && (
+                <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+                  {pushError}
+                </p>
+              )}
+
+              <div className="pt-2 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  onClick={handleCopyCodi}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700/80 bg-slate-900/70 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/40 hover:bg-slate-800/80 hover:text-white transition"
+                >
+                  {copiedCodi ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <span className="text-emerald-300">
+                        Código CoDi copiado — pégalo en tu app bancaria
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 text-slate-400" />
+                      <span>Copiar código CoDi</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Indicador de espera / polling */}
+            <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-cyber-950 px-3.5 py-1.5 text-xs text-slate-400">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+              <span>Verificando confirmación de pago automáticamente cada 2s...</span>
             </div>
 
             {DEMO_MODE && audit.peyChargeId && (

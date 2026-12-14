@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { Children, isValidElement, ReactNode, useMemo, useState } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Check,
@@ -40,6 +40,99 @@ const RISK_STYLES: Record<RiskLevel, { badge: string; label: string }> = {
   },
 };
 
+function extractPlainText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractPlainText).join('');
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractPlainText(node.props.children);
+  }
+  return '';
+}
+
+function getSeverityBadge(cellText: string): { label: string; className: string } | null {
+  const normalized = cellText
+    .trim()
+    .replace(/^[\[\(\*`]+|[\]\)\*`]+$/g, '')
+    .trim()
+    .toLowerCase();
+
+  if (normalized === 'crítica' || normalized === 'critica' || normalized === 'critical') {
+    return {
+      label: 'Crítica',
+      className: 'border-rose-500/50 bg-rose-500/15 text-rose-300',
+    };
+  }
+  if (normalized === 'alta' || normalized === 'high') {
+    return {
+      label: 'Alta',
+      className: 'border-orange-500/50 bg-orange-500/15 text-orange-300',
+    };
+  }
+  if (normalized === 'media' || normalized === 'medium' || normalized === 'medio') {
+    return {
+      label: 'Media',
+      className: 'border-amber-500/50 bg-amber-500/15 text-amber-300',
+    };
+  }
+  if (normalized === 'baja' || normalized === 'low' || normalized === 'bajo') {
+    return {
+      label: 'Baja',
+      className: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+    };
+  }
+  if (normalized === 'informativa' || normalized === 'informativo' || normalized === 'info') {
+    return {
+      label: 'Informativa',
+      className: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300',
+    };
+  }
+  return null;
+}
+
+const MARKDOWN_COMPONENTS: Components = {
+  table: ({ children }) => (
+    <div className="my-5 rounded-xl border border-slate-800 overflow-x-auto shadow-lg shadow-black/30 bg-cyber-950/60">
+      <table className="w-full border-collapse text-left text-sm">{children}</table>
+    </div>
+  ),
+  thead: ({ children }) => (
+    <thead className="bg-slate-900/90 border-b border-slate-800">{children}</thead>
+  ),
+  tbody: ({ children }) => <tbody className="divide-y divide-slate-800/70">{children}</tbody>,
+  tr: ({ children }) => (
+    <tr className="odd:bg-slate-900/25 even:bg-cyber-950/35 hover:bg-slate-800/40 transition-colors">
+      {children}
+    </tr>
+  ),
+  th: ({ children }) => (
+    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wider text-cyan-400 whitespace-nowrap">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => {
+    const rawText = Children.toArray(children).map(extractPlainText).join('').trim();
+    const severityBadge = getSeverityBadge(rawText);
+
+    return (
+      <td className="px-4 py-3 text-xs sm:text-sm text-slate-300 align-top leading-relaxed">
+        {severityBadge ? (
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wide whitespace-nowrap ${severityBadge.className}`}
+          >
+            {severityBadge.label}
+          </span>
+        ) : (
+          children
+        )}
+      </td>
+    );
+  },
+};
+
 function extractPatchFromMarkdown(markdown: string | null): string | null {
   if (!markdown) return null;
   const codeBlocks = [...markdown.matchAll(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g)];
@@ -49,9 +142,21 @@ function extractPatchFromMarkdown(markdown: string | null): string | null {
 
 function inferRiskLevel(markdown: string | null): RiskLevel {
   if (!markdown) return 'MEDIUM';
-  const match = markdown.match(/\b(CRITICAL|HIGH|MEDIUM|LOW)\b/i);
-  if (match) {
-    return match[1].toUpperCase() as RiskLevel;
+
+  const explicit = markdown.match(
+    /nivel de riesgo[^:\n]*:\s*\*?\*?(CRITICAL|HIGH|MEDIUM|LOW|CR[IÍ]TIC[OA]|ALT[OA]|MEDI[OA]|BAJ[OA])/i,
+  );
+  const raw = explicit?.[1]?.toUpperCase();
+  if (raw) {
+    if (raw.startsWith('CRIT') || raw.startsWith('CRÍT')) return 'CRITICAL';
+    if (raw.startsWith('HIGH') || raw.startsWith('ALT')) return 'HIGH';
+    if (raw.startsWith('MED')) return 'MEDIUM';
+    if (raw.startsWith('LOW') || raw.startsWith('BAJ')) return 'LOW';
+  }
+
+  const fallback = markdown.match(/\b(CRITICAL|HIGH|MEDIUM|LOW)\b/i);
+  if (fallback) {
+    return fallback[1].toUpperCase() as RiskLevel;
   }
   return 'MEDIUM';
 }
@@ -159,7 +264,7 @@ export function SecurityReport({ audit, onNewAudit }: SecurityReportProps) {
 
       <div className="rounded-2xl border border-slate-800 bg-cyber-900/90 p-6 sm:p-8 shadow-2xl shadow-black/40">
         <div className="markdown-report">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
             {audit.reportMarkdown || 'No se generó contenido de reporte.'}
           </ReactMarkdown>
         </div>
