@@ -163,6 +163,7 @@ export class PeyService {
     rawPayload: string | Buffer,
     signatureHeader?: string,
     fallbackSerializedPayload?: string,
+    standardWebhookHeaders?: { webhookId?: string; webhookTimestamp?: string },
   ): { valid: boolean; reason?: string; allowBypass?: boolean } {
     const secret = this.configService.get<string>('PEY_WEBHOOK_SECRET', '').trim();
     const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'false') === 'true';
@@ -198,10 +199,47 @@ export class PeyService {
     }
 
     const trimmedHeader = signatureHeader.trim();
+
+    // 1. Formato Standard Webhooks / Svix (usado por Pey en producción):
+    //    Headers: webhook-id, webhook-timestamp, webhook-signature ("v1,<base64> ...")
+    //    Secret: whsec_<base64> -> decodificar base64
+    //    Mensaje firmado: "${webhookId}.${webhookTimestamp}.${rawBody}"
+    const webhookId = standardWebhookHeaders?.webhookId;
+    const webhookTimestamp = standardWebhookHeaders?.webhookTimestamp;
+    if (webhookId && webhookTimestamp && /(?:^|\s)v1,/.test(trimmedHeader)) {
+      const providedBase64Sigs = trimmedHeader
+        .split(/\s+/)
+        .map((token) => token.trim())
+        .filter((token) => token.startsWith('v1,'))
+        .map((token) => token.slice(3).trim())
+        .filter(Boolean);
+
+      const secretKeys: Buffer[] = [];
+      if (secret.startsWith('whsec_')) {
+        secretKeys.push(Buffer.from(secret.slice('whsec_'.length), 'base64'));
+      }
+      secretKeys.push(Buffer.from(secret, 'utf8'));
+
+      for (const candidate of candidates) {
+        const bodyText = Buffer.isBuffer(candidate) ? candidate.toString('utf8') : candidate;
+        const signedContent = `${webhookId}.${webhookTimestamp}.${bodyText}`;
+        for (const keyBuf of secretKeys) {
+          const expectedBase64 = createHmac('sha256', keyBuf)
+            .update(signedContent)
+            .digest('base64');
+          for (const provided of providedBase64Sigs) {
+            if (this.safeStringCompare(expectedBase64, provided)) {
+              return { valid: true };
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Formatos HMAC-SHA256 hex: plano, "sha256=<hex>", o "t=<ts>,v1=<hex>"
     let timestamp: string | undefined;
     const providedHashes: string[] = [];
 
-    // Soporta formato con timestamp: "t=<ts>,v1=<hash>" (y múltiples v1 si existieran)
     if (trimmedHeader.includes('v1=')) {
       for (const part of trimmedHeader.split(',')) {
         const [k, ...rest] = part.trim().split('=');
@@ -210,14 +248,13 @@ export class PeyService {
         if (k === 'v1' && val) providedHashes.push(val.toLowerCase());
       }
     } else {
-      // Soporta hash hexadecimal plano o con prefijo "sha256=<hash>"
       providedHashes.push(trimmedHeader.replace(/^sha256=/i, '').trim().toLowerCase());
     }
 
     for (const candidate of candidates) {
       const expectedPlain = createHmac('sha256', secret).update(candidate).digest('hex').toLowerCase();
       for (const provided of providedHashes) {
-        if (this.safeHexCompare(expectedPlain, provided)) {
+        if (this.safeStringCompare(expectedPlain, provided)) {
           return { valid: true };
         }
       }
@@ -229,7 +266,7 @@ export class PeyService {
           .digest('hex')
           .toLowerCase();
         for (const provided of providedHashes) {
-          if (this.safeHexCompare(expectedWithTs, provided)) {
+          if (this.safeStringCompare(expectedWithTs, provided)) {
             return { valid: true };
           }
         }
@@ -243,7 +280,7 @@ export class PeyService {
     };
   }
 
-  private safeHexCompare(expected: string, provided: string): boolean {
+  private safeStringCompare(expected: string, provided: string): boolean {
     if (!expected || !provided || expected.length !== provided.length) {
       return false;
     }

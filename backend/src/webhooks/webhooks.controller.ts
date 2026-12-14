@@ -87,7 +87,15 @@ export class WebhooksController {
     const receivedHeaderNames = Object.keys(req.headers);
     this.logger.log(`Webhook Pey recibido. Headers: [${receivedHeaderNames.join(', ')}]`);
 
+    const webhookId =
+      readSingleHeader(req.headers['webhook-id']) || readSingleHeader(req.headers['svix-id']);
+    const webhookTimestamp =
+      readSingleHeader(req.headers['webhook-timestamp']) ||
+      readSingleHeader(req.headers['svix-timestamp']);
+
     const signature =
+      readSingleHeader(req.headers['webhook-signature']) ||
+      readSingleHeader(req.headers['svix-signature']) ||
       readSingleHeader(req.headers['x-pey-signature']) ||
       readSingleHeader(req.headers['x-signature']) ||
       readSingleHeader(req.headers['pey-signature']) ||
@@ -96,7 +104,10 @@ export class WebhooksController {
     const serializedBody = JSON.stringify(payload ?? {});
     const rawBody = req.rawBody ?? serializedBody;
 
-    const sigCheck = this.peyService.verifyWebhookSignature(rawBody, signature, serializedBody);
+    const sigCheck = this.peyService.verifyWebhookSignature(rawBody, signature, serializedBody, {
+      webhookId,
+      webhookTimestamp,
+    });
     const hasApiKeyId = typeof payload?.apiKeyId === 'string' && payload.apiKeyId.trim().length > 0;
 
     if (!sigCheck.valid) {
