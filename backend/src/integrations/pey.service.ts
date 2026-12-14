@@ -159,25 +159,94 @@ export class PeyService {
     return this.createCodiCharge(params);
   }
 
-  verifyWebhookSignature(rawPayload: string | Buffer, signatureHeader?: string): boolean {
+  verifyWebhookSignature(
+    rawPayload: string | Buffer,
+    signatureHeader?: string,
+    fallbackSerializedPayload?: string,
+  ): { valid: boolean; reason?: string; allowBypass?: boolean } {
     const secret = this.configService.get<string>('PEY_WEBHOOK_SECRET', '').trim();
     const mockMode = this.configService.get<string>('PEY_MOCK_MODE', 'false') === 'true';
+    const allowUnsigned =
+      this.configService.get<string>('PEY_ALLOW_UNSIGNED_WEBHOOK', 'false') === 'true';
 
     if (mockMode && !signatureHeader) {
-      return true;
+      return { valid: true };
     }
 
-    if (!secret || !signatureHeader) {
+    if (!signatureHeader) {
+      return {
+        valid: false,
+        reason: 'missing_signature_header',
+        allowBypass: allowUnsigned,
+      };
+    }
+
+    if (!secret) {
+      return {
+        valid: false,
+        reason: 'missing_webhook_secret',
+        allowBypass: allowUnsigned,
+      };
+    }
+
+    const candidates: Array<string | Buffer> = [rawPayload];
+    if (fallbackSerializedPayload) {
+      const rawAsString = Buffer.isBuffer(rawPayload) ? rawPayload.toString('utf8') : rawPayload;
+      if (fallbackSerializedPayload !== rawAsString) {
+        candidates.push(fallbackSerializedPayload);
+      }
+    }
+
+    const trimmedHeader = signatureHeader.trim();
+    let timestamp: string | undefined;
+    const providedHashes: string[] = [];
+
+    // Soporta formato con timestamp: "t=<ts>,v1=<hash>" (y múltiples v1 si existieran)
+    if (trimmedHeader.includes('v1=')) {
+      for (const part of trimmedHeader.split(',')) {
+        const [k, ...rest] = part.trim().split('=');
+        const val = rest.join('=').trim();
+        if (k === 't' && val) timestamp = val;
+        if (k === 'v1' && val) providedHashes.push(val.toLowerCase());
+      }
+    } else {
+      // Soporta hash hexadecimal plano o con prefijo "sha256=<hash>"
+      providedHashes.push(trimmedHeader.replace(/^sha256=/i, '').trim().toLowerCase());
+    }
+
+    for (const candidate of candidates) {
+      const expectedPlain = createHmac('sha256', secret).update(candidate).digest('hex').toLowerCase();
+      for (const provided of providedHashes) {
+        if (this.safeHexCompare(expectedPlain, provided)) {
+          return { valid: true };
+        }
+      }
+
+      if (timestamp) {
+        const bodyText = Buffer.isBuffer(candidate) ? candidate.toString('utf8') : candidate;
+        const expectedWithTs = createHmac('sha256', secret)
+          .update(`${timestamp}.${bodyText}`)
+          .digest('hex')
+          .toLowerCase();
+        for (const provided of providedHashes) {
+          if (this.safeHexCompare(expectedWithTs, provided)) {
+            return { valid: true };
+          }
+        }
+      }
+    }
+
+    return {
+      valid: false,
+      reason: 'signature_mismatch',
+      allowBypass: allowUnsigned,
+    };
+  }
+
+  private safeHexCompare(expected: string, provided: string): boolean {
+    if (!expected || !provided || expected.length !== provided.length) {
       return false;
     }
-
-    const expected = createHmac('sha256', secret).update(rawPayload).digest('hex');
-    const provided = signatureHeader.replace(/^sha256=/i, '').trim();
-
-    if (expected.length !== provided.length) {
-      return false;
-    }
-
     return timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(provided, 'utf8'));
   }
 

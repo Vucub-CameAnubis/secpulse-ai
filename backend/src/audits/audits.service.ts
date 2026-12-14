@@ -68,15 +68,25 @@ export class AuditsService {
     return audit;
   }
 
-  async findByChargeIdOrAuditId(peyChargeId?: string, auditId?: string): Promise<Audit | null> {
+  async findByAuditIdOrChargeId(auditId?: string, peyChargeId?: string): Promise<Audit | null> {
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+    if (auditId && uuidRegex.test(auditId.trim())) {
+      const byId = await this.auditRepository.findOne({ where: { id: auditId.trim() } });
+      if (byId) return byId;
+    }
+
     if (peyChargeId) {
-      const byCharge = await this.auditRepository.findOne({ where: { peyChargeId } });
-      if (byCharge) return byCharge;
+      return this.auditRepository.findOne({ where: { peyChargeId: peyChargeId.trim() } });
     }
-    if (auditId) {
-      return this.auditRepository.findOne({ where: { id: auditId } });
-    }
+
     return null;
+  }
+
+  /** Alias de compatibilidad hacia atrás */
+  async findByChargeIdOrAuditId(peyChargeId?: string, auditId?: string): Promise<Audit | null> {
+    return this.findByAuditIdOrChargeId(auditId, peyChargeId);
   }
 
   async markPaidAndScheduleAnalysis(audit: Audit): Promise<void> {

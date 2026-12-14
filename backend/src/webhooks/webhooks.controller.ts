@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Headers,
   HttpCode,
   HttpStatus,
   Logger,
@@ -23,6 +22,7 @@ interface PeyWebhookPayload {
   event_id?: string;
   id?: string;
   transactionId?: string;
+  apiKeyId?: string;
   type?: string;
   eventType?: string;
   event_type?: string;
@@ -33,6 +33,7 @@ interface PeyWebhookPayload {
   auditId?: string;
   status?: string;
   datePaid?: number | string;
+  externalMetadata?: { auditId?: string; [key: string]: unknown };
   metadata?: {
     auditId?: string;
     externalMetadata?: { auditId?: string; [key: string]: unknown };
@@ -47,6 +48,7 @@ interface PeyWebhookPayload {
     reference?: string;
     status?: string;
     auditId?: string;
+    externalMetadata?: { auditId?: string; [key: string]: unknown };
     metadata?: {
       auditId?: string;
       externalMetadata?: { auditId?: string; [key: string]: unknown };
@@ -55,6 +57,13 @@ interface PeyWebhookPayload {
     [key: string]: unknown;
   };
   [key: string]: unknown;
+}
+
+function readSingleHeader(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) {
+    return value[0]?.trim() || undefined;
+  }
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 @Controller('webhooks')
@@ -73,50 +82,79 @@ export class WebhooksController {
   async handlePeyWebhook(
     @Req() req: RawBodyRequest<Request>,
     @Body() payload: PeyWebhookPayload,
-    @Headers('x-pey-signature') signature?: string,
   ) {
-    const rawBody = req.rawBody ?? JSON.stringify(payload ?? {});
-    if (!this.peyService.verifyWebhookSignature(rawBody, signature)) {
-      throw new UnauthorizedException('Firma de webhook inválida.');
+    // Log de diagnóstico de cabeceras recibidas (solo nombres, nunca valores secretos)
+    const receivedHeaderNames = Object.keys(req.headers);
+    this.logger.log(`Webhook Pey recibido. Headers: [${receivedHeaderNames.join(', ')}]`);
+
+    const signature =
+      readSingleHeader(req.headers['x-pey-signature']) ||
+      readSingleHeader(req.headers['x-signature']) ||
+      readSingleHeader(req.headers['pey-signature']) ||
+      readSingleHeader(req.headers['signature']);
+
+    const serializedBody = JSON.stringify(payload ?? {});
+    const rawBody = req.rawBody ?? serializedBody;
+
+    const sigCheck = this.peyService.verifyWebhookSignature(rawBody, signature, serializedBody);
+    const hasApiKeyId = typeof payload?.apiKeyId === 'string' && payload.apiKeyId.trim().length > 0;
+
+    if (!sigCheck.valid) {
+      if (sigCheck.allowBypass) {
+        this.logger.warn(
+          `Webhook Pey aceptado en modo tolerante (PEY_ALLOW_UNSIGNED_WEBHOOK=true). Motivo: ${sigCheck.reason}, hasSignatureHeader=${Boolean(signature)}, hasApiKeyId=${hasApiKeyId}.`,
+        );
+      } else {
+        this.logger.warn(
+          `Webhook Pey rechazado (401). Motivo: ${sigCheck.reason}, hasSignatureHeader=${Boolean(signature)}, hasApiKeyId=${hasApiKeyId}, headers=[${receivedHeaderNames.join(', ')}].`,
+        );
+        throw new UnauthorizedException('Firma de webhook inválida.');
+      }
     }
 
     const nestedData =
-      payload.data && typeof payload.data === 'object' ? payload.data : undefined;
+      payload?.data && typeof payload.data === 'object' ? payload.data : undefined;
+
+    const eventType =
+      payload?.type || payload?.eventType || payload?.event_type || 'payment.completed';
 
     const peyChargeId =
-      payload.peyChargeId ||
-      payload.pey_charge_id ||
-      payload.chargeId ||
-      payload.transactionId ||
-      payload.reference ||
-      nestedData?.pey_charge_id ||
+      payload?.chargeId ||
+      payload?.peyChargeId ||
+      payload?.pey_charge_id ||
+      nestedData?.id ||
       nestedData?.charge_id ||
       nestedData?.chargeId ||
+      nestedData?.pey_charge_id ||
+      payload?.transactionId ||
       nestedData?.transactionId ||
-      nestedData?.id ||
+      payload?.reference ||
       nestedData?.reference;
 
     const auditId =
-      (typeof payload.auditId === 'string' && payload.auditId) ||
-      (typeof payload.metadata?.auditId === 'string' && payload.metadata.auditId) ||
-      (typeof payload.metadata?.externalMetadata?.auditId === 'string' &&
+      (typeof payload?.metadata?.externalMetadata?.auditId === 'string' &&
         payload.metadata.externalMetadata.auditId) ||
-      (typeof nestedData?.auditId === 'string' && nestedData.auditId) ||
-      (typeof nestedData?.metadata?.auditId === 'string' && nestedData.metadata.auditId) ||
+      (typeof payload?.externalMetadata?.auditId === 'string' &&
+        payload.externalMetadata.auditId) ||
+      (typeof payload?.metadata?.auditId === 'string' && payload.metadata.auditId) ||
+      (typeof payload?.auditId === 'string' && payload.auditId) ||
       (typeof nestedData?.metadata?.externalMetadata?.auditId === 'string' &&
         nestedData.metadata.externalMetadata.auditId) ||
+      (typeof nestedData?.externalMetadata?.auditId === 'string' &&
+        nestedData.externalMetadata.auditId) ||
+      (typeof nestedData?.metadata?.auditId === 'string' && nestedData.metadata.auditId) ||
+      (typeof nestedData?.auditId === 'string' && nestedData.auditId) ||
       undefined;
 
-    const eventType =
-      payload.type || payload.eventType || payload.event_type || 'payment.completed';
     const eventId =
-      payload.eventId ||
-      payload.event_id ||
-      payload.id ||
+      payload?.transactionId ||
+      payload?.id ||
+      payload?.event_id ||
+      payload?.eventId ||
       (peyChargeId ? `pey_${peyChargeId}_${eventType}` : undefined);
 
     if (!eventId) {
-      throw new BadRequestException('El webhook debe incluir eventId o peyChargeId.');
+      throw new BadRequestException('El webhook debe incluir transactionId, id o event_id.');
     }
 
     // 1. Verificar idempotencia en webhook_events ANTES de procesar el pago
@@ -134,9 +172,10 @@ export class WebhooksController {
       };
     }
 
-    const audit = await this.auditsService.findByChargeIdOrAuditId(peyChargeId, auditId);
+    // 2. Buscar la auditoría primero por id (externalMetadata.auditId) y como respaldo por peyChargeId
+    const audit = await this.auditsService.findByAuditIdOrChargeId(auditId, peyChargeId);
 
-    // 2. Registrar el evento con insert atómico (PK event_id) antes de disparar el procesamiento
+    // 3. Registrar el evento con insert atómico (PK event_id) antes de disparar el procesamiento
     try {
       await this.webhookEventRepository.insert({
         eventId,
@@ -158,7 +197,7 @@ export class WebhooksController {
 
     if (!audit) {
       this.logger.warn(
-        `Webhook ${eventId} recibido sin auditoría asociada (peyChargeId=${peyChargeId}).`,
+        `Webhook ${eventId} (${eventType}) recibido sin auditoría asociada (auditId=${auditId}, peyChargeId=${peyChargeId}).`,
       );
       return {
         received: true,
@@ -168,25 +207,23 @@ export class WebhooksController {
       };
     }
 
-    const rawStatus = payload.status ?? nestedData?.status;
+    const rawStatus = payload?.status ?? nestedData?.status;
     const normalizedStatus = rawStatus ? String(rawStatus).toUpperCase() : '';
     const lowerEvent = eventType.toLowerCase();
 
-    // Acepta eventos de QR (codi.qr.payment_received), Push (codi.pn.payment_received / codi.push.payment_received)
-    // o cualquier evento con status PAID / COMPLETED / APPROVED o datePaid presente.
     const isPaidEvent =
-      normalizedStatus === 'PAID' ||
-      normalizedStatus === 'COMPLETED' ||
-      normalizedStatus === 'APPROVED' ||
-      lowerEvent === 'codi.qr.payment_received' ||
-      lowerEvent === 'codi.pn.payment_received' ||
-      lowerEvent === 'codi.push.payment_received' ||
       lowerEvent.includes('payment_received') ||
       lowerEvent.includes('completed') ||
       lowerEvent.includes('paid') ||
-      Boolean(payload.datePaid);
+      normalizedStatus === 'PAID' ||
+      normalizedStatus === 'COMPLETED' ||
+      normalizedStatus === 'APPROVED' ||
+      Boolean(payload?.datePaid);
 
     if (isPaidEvent) {
+      this.logger.log(
+        `Pago confirmado por Pey (${eventType}, eventId=${eventId}) -> iniciando análisis para auditoría ${audit.id}.`,
+      );
       await this.auditsService.markPaidAndScheduleAnalysis(audit);
     }
 
